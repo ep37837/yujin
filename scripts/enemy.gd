@@ -10,6 +10,7 @@ signal died(enemy)
 enum Kind { SLIME, BAT, MAGE, BRUTE, BOSS }
 enum State { CHASE, WINDUP, STRIKE, RECOVER }
 
+const WorldData := preload("res://scripts/world_data.gd")
 const TEX_SLIME := preload("res://assets/sprites/enemy_slime.png")
 const TEX_BAT := preload("res://assets/sprites/enemy_bat.png")
 const TEX_MAGE := preload("res://assets/sprites/enemy_mage.png")
@@ -63,6 +64,7 @@ var anim_map: Dictionary = {}               # 逻辑动作 idle/move/attack/hurt
 var _cur_anim: String = ""
 var _model_normalized: bool = false
 var _model_top_y: float = 0.0               # 归一化后模型实际顶端高度（给名字标签用）
+var theme_idx: int = 0                       # 所属大层主题（0 王都 / 1 精灵之森 / 2 矮人国 / 3 女巫谷 / 4 魔王城）
 
 # ---------- 攻击状态机（外部可读，测试与调试用） ----------
 var state: int = State.CHASE
@@ -143,6 +145,7 @@ func setup(kind_: int, floor_num: int, opts: Dictionary = {}) -> void:
 	# ---------- 主题染色 / 小BOSS / 大BOSS 强化 ----------
 	tint = opts.get("tint", Color.WHITE)
 	display_name = String(opts.get("name", ""))
+	theme_idx = clampi(WorldData.layer_index(floor_num) - 1, 0, WorldData.THEMES_TOTAL - 1)
 	if opts.get("elite", false):
 		is_miniboss = true
 		max_hp *= 2.6
@@ -222,6 +225,9 @@ func _setup_model() -> bool:
 	# 王国大 BOSS「堕落骑士」：用 3D 主角素体的黑甲版（角盔 / 肩甲 / 披风 / 发光巨剑）
 	if is_big_boss and display_name.contains("堕落骑士"):
 		return _setup_fallen_knight()
+	# 其余所有怪物：按大层主题与种类逐层建模的专属 3D 造型（MonsterArt，自带动画与材质）
+	if _setup_custom_monster():
+		return true
 	var path: String = MODEL_DIR + MODEL_NAMES[kind] + ".glb"
 	if not ResourceLoader.exists(path):
 		return false
@@ -254,6 +260,35 @@ func _setup_model() -> bool:
 					a.loop_mode = Animation.LOOP_LINEAR
 
 	return true
+
+
+## 逐层主题怪物：MonsterArt 程序化建模（体型按最终 sprite_height，含精英/大BOSS 放大）
+func _setup_custom_monster() -> bool:
+	var art := MonsterArt.new()
+	art.name = "MonsterArt"
+	model_root = Node3D.new()
+	model_root.name = "Model"
+	add_child(model_root)
+	model_root.add_child(art)
+	art.build(theme_idx, kind, {
+		"height": sprite_height,
+		"elite": is_miniboss,
+		"big_boss": is_big_boss,
+		"name": display_name,
+	})
+	model_inst = art
+	anim_player = art.ap
+	model_mats.clear()
+	for m in art.mats:
+		model_mats.append(m)
+	anim_map = {
+		"idle": "idle", "move": "move", "attack": "attack",
+		"hurt": "hurt", "death": "death", "jump": "",
+	}
+	_model_top_y = sprite_height
+	_model_normalized = true
+	_cur_anim = ""
+	return art.mats.size() > 0 and anim_player != null
 
 
 ## 堕落骑士：HeroModel 黑甲版，直接按 sprite_height 设定身高，不走 glb 归一化流程
@@ -743,10 +778,19 @@ func _update_visual() -> void:
 		# 3D 模型：把主题染色 × 状态色传给统一 shader；分量 > 1 时叠加自发光（闪白 / 蓄力脉冲）
 		var st := Color(tint.r * c.r, tint.g * c.g, tint.b * c.b, 1.0)
 		var glow: float = clampf(maxf(maxf(c.r, c.g), c.b) - 1.0, 0.0, 2.5) * 0.9
-		for m in model_mats:
-			m.set_shader_parameter("tint", tint)
-			m.set_shader_parameter("state_color", st)
-			m.set_shader_parameter("glow", glow)
+		if model_inst is MonsterArt:
+			# 逐层建模的怪物已自带主题配色，这里只叠一层淡主题染色，状态色直接乘状态 c（不再二次乘 tint）
+			var soft_tint: Color = Color.WHITE.lerp(tint, 0.38)
+			var st2 := Color(c.r, c.g, c.b, 1.0)
+			for m in model_mats:
+				m.set_shader_parameter("tint", soft_tint)
+				m.set_shader_parameter("state_color", st2)
+				m.set_shader_parameter("glow", glow)
+		else:
+			for m in model_mats:
+				m.set_shader_parameter("tint", tint)
+				m.set_shader_parameter("state_color", st)
+				m.set_shader_parameter("glow", glow)
 	else:
 		sprite.modulate = Color(tint.r * c.r, tint.g * c.g, tint.b * c.b, sprite.modulate.a)
 
