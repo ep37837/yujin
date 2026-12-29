@@ -191,7 +191,7 @@ func _run() -> void:
 	injected += 0 - main.coins
 	main.coins = 0
 	main.hud.set_coins(0)
-	p.position = Vector3(-3.4, 0.0, -1.8)
+	p.position = Vector3(heal_item.position.x, 0.0, heal_item.position.z + 0.5)
 	await _wait(5)
 	_check(not bool(heal_item.get_meta("sold")), "金币不足时治疗药水买不了")
 	_check(main.hud._prompt_label.text.find("金币不足") >= 0, "提示「金币不足」")
@@ -201,17 +201,17 @@ func _run() -> void:
 	main.hud.set_coins(40)
 	p.hp = 20.0
 	await create_timer(0.8).timeout
-	p.position = Vector3(-3.4, 0.0, -1.8)
+	p.position = Vector3(heal_item.position.x, 0.0, heal_item.position.z + 0.5)
 	await _wait(5)
 	_check(bool(heal_item.get_meta("sold")) and main.coins == 28 and main.coins_spent == 12, "买下治疗药水：-12 金币（40 → 28），记入商店花费 12")
 	_check(absf(p.hp - (20.0 + float(Economy.shop_offer("heal")["amount"]))) < 0.01, "治疗药水回复 30 生命（20 → %.0f）" % p.hp)
 	await create_timer(0.8).timeout
 	var dmg0: float = p.damage
-	p.position = Vector3(0.0, 0.0, -1.8)
+	p.position = Vector3(dmg_item.position.x, 0.0, dmg_item.position.z + 0.5)
 	await _wait(5)
 	_check(bool(dmg_item.get_meta("sold")) and main.coins == 10 and absf(p.damage - (dmg0 + float(Economy.shop_offer("damage")["amount"]))) < 0.01, "买下锋利剑刃：-18 金币（28 → 10），攻击力 +3")
 	await create_timer(0.8).timeout
-	p.position = Vector3(3.4, 0.0, -1.8)
+	p.position = Vector3(hp_item.position.x, 0.0, hp_item.position.z + 0.5)
 	await _wait(5)
 	_check(not bool(hp_item.get_meta("sold")) and main.coins == 10, "只剩 10 金币时买不起 15 金币的强健体魄")
 	var hp_max0: float = p.max_hp

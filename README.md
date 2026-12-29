@@ -53,7 +53,7 @@
 - **尺寸自动归一化**：进战后 `enemy.gd :: _normalize_model()` 读 `assets/models/enemies/model_fit.json`（由 `tools/model_fit.gd` 正交渲染 + 像素包围盒标定得到，能正确处理蒙皮后的真实大小），把模型最长边对齐到 `sprite_height`、脚底贴地、左右居中；小 BOSS / 大 BOSS 的放大倍率照旧生效。**换了新 glb 后跑一次 `tools/model_fit.gd` 重新标定**（没标定数据时会退回引擎包围盒估算，尺寸可能不准）。
 - **动作状态机**：`enemy.gd :: _build_anim_map()` 按动画名后缀自动匹配 `idle / move / attack / hurt / death`（按名字包含 Idle、Walk 或 Fast_Flying、Bite_Front／Punch／Headbutt、HitRecieve／HitReact、Death 来认，新模型按这个命名即可）；没有动画的静态模型也能用（会静止显示）。受击播放受击动作 0.22 秒，死亡播放死亡动作并压扁消失。
 - **朝向**：模型会绕 Y 轴平滑转向玩家（冲撞 / 跃击时面向出招方向），不再永远正对相机。
-- **统一着色**：`assets/shaders/enemy_model.gdshader` 替换模型原材质——保留每个部位原本的底色，再乘主题染色 `tint` 和状态色；受击闪白、红/蓝蓄力脉冲通过叠加自发光实现，和原来 `Sprite3D` 的 `modulate` 视觉语言一致（红/蓝光预警照样好认）。
+- **统一着色（手绘化）**：`assets/shaders/enemy_model.gdshader` 替换模型原材质——保留每个部位原本的底色，再乘主题染色 `tint` 和状态色；受击闪白、红/蓝蓄力脉冲通过叠加自发光实现，和原来 `Sprite3D` 的 `modulate` 视觉语言一致（红/蓝光预警照样好认）。并加了轮廓墨边（`ink=0.78`，视线侧面压成墨色）+ 两阶赛璐璐明暗（`shade_floor=0.66`），让暂定怪物模型不那么像光滑塑料，和粗黑墨线手绘场景更统一（模型本身仍是临时占位，之后大改）。
 - **调试工具**：`tools/model_showcase.gd` 把五种怪物并排摆出来截图（就是上面这张图）；`tools/model_fit.gd` 重新生成尺寸标定。
 
 ### 关卡结构（C 部分）
@@ -104,24 +104,25 @@
 ![5 大层 × 4 房型局内实机场景总览（从上到下：王国 / 精灵之森 / 矮人国 / 女巫谷 / 魔王城；从左到右：战斗 / 宝箱 / 商店 / 最终BOSS）](docs/screenshots/scene_overview.jpg)
 
 - **放大房间与镜头（`scripts/main.gd`）**：
-  - 可活动区域 `ARENA = Rect2(-18, -9.5, 36, 19)`（原 28×15，宽 +29% / 深 +27% / 面积 +63%）；相机基准从 (0, 16.5, 10.3) 拉到 `_cam_base = (0, 21.2, 13.24)`（俯角 -58°、FOV 46 不变），底图仍用 `scale 1.32 / top -228`，屏幕里的地面占比不变但可走范围更大。
-  - 门位 `DOOR_POS`：N (0,0,-9)、S (0,0,9)、W (-17.5,0,0)、E (17.5,0,0)；从门进房站位 `DOOR_ENTER_POS`：N/S (±6.8)、W/E (±14.4)。
+  - 可活动区域 `ARENA = Rect2(-18, -9.5, 36, 19)`（原 28×15，宽 +29% / 深 +27% / 面积 +63%）；相机基准从 (0, 16.5, 10.3) 拉到 `_cam_base = (0, 21.2, 13.24)`（俯角 -58°、FOV 46 不变）。**2D 底图按 `scale 1.0 / top 0` 整张 1:1 铺满 1280×720（1920×1080 源图缩小显示，不再 1.32 倍放大拉伸）**——整张原画就是一个完整房间，墨线清晰不发糊，四周天然带手绘暗角；玩家可走范围仍是 36×19m。
+  - 门位 `DOOR_POS`：N (0,0,-9)、S (0,0,9)、W (-15.0,0,0)、E (15.0,0,0)（左右门从 ±17.5 收进到 ±15.0，1:1 显示后整扇石门都落在屏幕内不再被裁掉）；从门进房站位 `DOOR_ENTER_POS`：N/S (±6.8)、W/E (±12.0)。
   - **镜头视差**：`_process()` 里按主角位置平滑跟随（`CAM_FOLLOW_X=0.95` / `CAM_FOLLOW_Z=0.45`）。2D 底图挂在相机下保持全屏固定不动，3D 立牌在有真实 x/z 坐标的地面上，主角走动时立牌相对底图产生前后位移，立体感来自这里。
   - **可见梯形钳制**：`_visible_half_width(z)` 按相机俯角/FOV 算地面可见半宽，`_clamp_xz()` 与 `_random_arena_point()` 把玩家/刷怪/岩石限制在「房间矩形 ∩ 相机可见梯形」内（越靠屏幕下方越窄，不会跑出屏幕）；`_hits_room_prop()` 让岩石与刷怪避开布景。
-- **2D 手绘底图**：`_setup_backdrop()` 在相机前 40m 挂一块无光照大平面 `SceneBackdrop`，贴 `assets/backgrounds/{id}_{battle|boss}.jpg`（1920×1080，共 20 张母版）；启用底图时隐藏 3D 地砖与墙体网格（碰撞体保留）。起点 / 战斗 / 宝箱 / 商店房用 `{id}_battle.jpg`（宝箱房偏暖染色、商店房偏冷染色），BOSS 房用 `{id}_boss.jpg`。
+- **2D 手绘底图（`assets/shaders/handdrawn_backdrop.gdshader`）**：`_setup_backdrop()` 在相机前 40m 挂一块无光照大平面 `SceneBackdrop`，贴 `assets/backgrounds/{id}_{battle|boss}.jpg`（1920×1080，共 20 张母版）；启用底图时隐藏 3D 地砖与墙体网格（碰撞体保留）。起点 / 战斗 / 宝箱 / 商店房用 `{id}_battle.jpg`（宝箱房偏暖染色、商店房偏冷染色），BOSS 房用 `{id}_boss.jpg`。
+  - **防糊/锐化**：底图 shader 用 `filter_linear` 直接采样（不走 mipmap），在源图 texel 尺度做 4 邻域 unsharp mask（`sharpen=0.55`）+ 轻对比（`contrast=1.06`）+ 轻饱和（`saturation=1.08`），让粗黑墨线更黑更利落、平涂色块更实；`tint` 仍用于房型氛围染色。之前 1.32 倍放大 + 双线性把底图拉糊，是「劣质游戏感」的主因，已改掉。
 - **手绘道具立牌素材（`assets/props/`，25 张透明底 PNG）**：5 大层 × 5 种 `{kingdom|elf|dwarf|witch|demon}_{pillar|brazier|chest|stall|gate}.png`，全部是 2D 手绘粗黑墨线平涂风格、45° 斜俯视、透明背景，各层有专属配色与纹样（王国蓝灰暗金 / 精灵苔藓藤蔓 / 矮人铸铁熔炉 / 女巫蓝紫符文 / 魔王黑曜石红金）。
-- **立牌着色器 `assets/shaders/handdrawn_prop.gdshader`**：`render_mode unshaded, cull_disabled, depth_draw_never`；顶点阶段用相机广告牌矩阵让立牌像 `Sprite3D` 一样始终正对镜头（避免被 -58° 俯视压扁），片元做轻微色阶化（`levels=10`）+ 屏幕坐标纸面颗粒（`grain=0.045`）+ `tint` 染色，贴合底图的手绘质感。侧面近景大柱用偏冷深色 `tint` 压成剪影框住画面。
+- **立牌着色器 `assets/shaders/handdrawn_prop.gdshader`**：`render_mode unshaded, cull_disabled, depth_draw_never`；顶点阶段用相机广告牌矩阵让立牌像 `Sprite3D` 一样始终正对镜头（避免被 -58° 俯视压扁），片元做轻微色阶化（`levels=10`）+ 屏幕坐标纸面颗粒（`grain=0.045`）+ `tint` 染色，贴合底图的手绘质感。近景大柱用偏冷深色 `tint` 压成剪影但保留石纹。
 - **布景布局（`scripts/room_props.gd`，全部世界米）**：
-  - 通用**柱廊 6 根**：远景 `(±7.8, -6.8)` 高 4.6；中景 `(±15.2, 2.2)` 高 4.4；近景 `(±13.8, 5.4)` 高 5.4（深色剪影）。
+  - 通用**柱廊 4 根**：远景 `(±7.8, -6.8)` 高 4.6；近景剪影 `(±10.8, 5.6)` 高 5.4（1:1 整图显示后原中景侧柱会和左右石门在屏幕上叠在一起，已去掉；近景柱也向内收，不挡门）。
   - **起点 / 战斗房**：柱廊 + 火盆 `(±5.0, -5.6)` 高 2.6。
   - **宝箱房**：柱廊 + 手绘宝箱 `Chest` `(0, -4.8)` 高 2.6（含石台宽约 2.7m）+ 金火盆 `(±4.4, -4.9)` 高 2.4 + 金色地面光晕；「余烬结晶」在宝箱前方 `(0, 0, -2.6)` 悬浮，走近拾取。
-  - **商店房**：柱廊 + 手绘摊位 `Stall` `z=-4.4` 高 4.0（宽约 5.4m；有北门时 `x=5.0` 右移让开，否则 `x=0`）+ 火盆 `(sx±4.8, -4.8)` 高 2.3 + 暖光。
+  - **商店房**：柱廊 + 手绘摊位 `Stall` `z=-4.4` 高 4.0（宽约 5.4m；有北门时 `x=5.0` 右移让开，否则 `x=0`）+ 火盆 `(sx±4.8, -4.8)` 高 2.3 + 暖光；三件商品横向拉开到 `x = -4.8 / 0 / +4.8`，名称价格不再互相叠字。
   - **BOSS 房**：柱廊 + 手绘巨门 `BossGate` `(0, -3.6)` 高 5.4（约主角 2.3 倍高）+ 大号火盆 `(±5.4, -4.0)` 高 3.2 + 法阵光晕。
   - 每个立牌带贴地阴影、地面加色光晕与轻微呼吸动画（`_process()`）；石柱/火盆/宝箱/摊位/巨门有 layer 1 碰撞体；`feature` / `prop_count(kind)` / `main_building()` / `obstacle_points()` 供主流程与自检用。
-- **屏幕暗角**：`assets/shaders/vignette.gdshader` + `main._setup_vignette()`，CanvasLayer `layer=0`（3D 之上、HUD 之下），四角与上下边缘压暗，把视线收拢到中间的角色与布景。
+- **屏幕暗角**：`assets/shaders/vignette.gdshader` + `main._setup_vignette()`，CanvasLayer `layer=0`（3D 之上、HUD 之下）；1:1 整图显示后底图本身已有手绘暗角，所以只做轻度收边（`strength=0.34`）。
 - **缺图回退**：找不到底图时 `_apply_room_backdrop()` 返回 false，隐藏背景板/立牌/暗角，退回原 64×64 地砖 + 纯色墙（之后有图会重新生成布景）。
 - **素材约定**：底图在 `assets/backgrounds/{id}_{battle|treasure|shop|boss}.jpg`（换图同名覆盖 `{id}_battle.jpg` / `{id}_boss.jpg` 即可）；道具立牌在 `assets/props/{id}_{kind}.png`（同名覆盖并让 Godot 重新导入即可）。旧几何建筑用的 `toon_prop.gdshader` / `toon_outline.gdshader` 已删除。
-- **自检与截图**：`tools/art_test.gd`（无头 469 项：20 张母版 + 25 张透明立牌素材、房型→底图映射、5 套配色、36×19 房间与相机、可见梯形钳制、镜头跟随视差、逐大层逐房型底图与立牌切换、宝箱/摊位/巨门尺寸、商店北门避让、缺图回退）；`tools/scene_gallery.gd`（开窗口，5 大层 × 4 房型逐个进房截图到系统临时目录 `ember_scenes/`，20/20 核对通过）。
+- **自检与截图**：`tools/art_test.gd`（无头 472 项：20 张母版 + 25 张透明立牌素材、房型→底图映射、5 套配色、底图 1:1 + 锐化 shader、36×19 房间与相机、可见梯形钳制、镜头跟随视差、逐大层逐房型底图与立牌切换、宝箱/摊位/巨门尺寸、商店北门避让、缺图回退）；`tools/scene_gallery.gd`（开窗口，5 大层 × 4 房型逐个进房截图到系统临时目录 `ember_scenes/`，20/20 核对通过）。
 
 ### 存档、主菜单与局外营地（E 部分）
 
@@ -308,12 +309,12 @@
 ├── assets/backgrounds/    # 局内手绘场景母版（1920×1080 JPG，20 张）：{kingdom|elf|dwarf|witch|demon}_{battle|treasure|shop|boss}.jpg（游戏内用 battle/boss 两张，其余作设定图保留）
 ├── assets/props/          # 手绘道具立牌（透明底 PNG，25 张 = 5 大层 × 5 种）：{kingdom|elf|dwarf|witch|demon}_{pillar|brazier|chest|stall|gate}.png
 ├── assets/models/enemies/ # 怪物 3D 模型（暂定占位）：slime/bat/mage/brute/boss.glb + model_fit.json（尺寸标定）+ README.txt（来源与替换说明）
-├── assets/shaders/        # enemy_model.gdshader（怪物着色）+ handdrawn_prop.gdshader（手绘立牌广告牌+色阶/纸纹）+ vignette.gdshader（屏幕暗角）
+├── assets/shaders/        # enemy_model.gdshader（怪物手绘化着色：墨边+两阶明暗）+ handdrawn_backdrop.gdshader（底图 1:1+锐化）+ handdrawn_prop.gdshader（手绘立牌广告牌+色阶/纸纹）+ vignette.gdshader（屏幕暗角）
 ├── tools/                 # 开发自检脚本与美术工具
 │   ├── flow_test.gd       # 无头流程自检（局内流程 + 海克斯，137 项断言）
 │   ├── meta_test.gd       # 无头 E 部分自检（存档 / 主菜单 / 局外五层 / NPC / 商店 / 暂停，102 项断言）
 │   ├── economy_test.gd    # 无头 F 部分自检（金币来源与消费、首通只发一次、倍率、明细、入账、局外消费守恒，73 项断言）
-│   ├── art_test.gd        # 无头美术自检（20 张母版 + 25 张透明立牌素材 / 房型映射 / 5 套配色 / 36×19 大房间与相机 / 可见梯形钳制 / 镜头视差 / 逐大层逐房型底图与立牌 / 尺寸比例 / 北门避让 / 缺图回退，469 项断言）
+│   ├── art_test.gd        # 无头美术自检（20 张母版 + 25 张透明立牌素材 / 房型映射 / 5 套配色 / 底图 1:1+锐化 shader / 36×19 大房间与相机 / 可见梯形钳制 / 镜头视差 / 左右门完整在屏幕内 / 逐大层逐房型底图与立牌 / 尺寸比例 / 北门避让 / 缺图回退，472 项断言）
 │   ├── screenshot.gd      # 自动跑一段并截图到系统临时目录（17 张）
 │   ├── scene_gallery.gd   # 5 大层 × 4 房型逐个进房截图到系统临时目录 ember_scenes/（需开窗口，附 20/20 核对）
 │   ├── model_fit.gd       # 怪物模型尺寸标定：正交渲染 glb 扫描像素包围盒 → 写 model_fit.json（需开窗口）
@@ -337,7 +338,7 @@
 | `scripts/world_data.gd` | 5 个大层主题：色调 `tint`、敌人池 `pool`、小 BOSS `miniboss`、大 BOSS `boss`、对应武器 `weapon`；`SUBFLOORS_PER_LAYER=3`、`ROOMS_MIN/MAX=5/8` | 改层名/顺序/敌人池/加新大层都改 `THEMES` |
 | `scripts/dungeon.gd` | 每个小层的房间地图：随机游走生成、最远房做 BOSS 房、随机商店/宝箱房、`neighbors()/room_at()` | `MAX_COL/MAX_ROW` 地图范围、`generate()` 的类型分配 |
 | `scripts/minimap.gd` | 小地图自绘：已去过 / 相邻未探索 / 当前房间 / BOSS·商店·宝箱·起点标记 | `CELL/GAP` 格子大小、`_draw()` 里的颜色 |
-| `scripts/room_props.gd` | 局内手绘立牌式 3D 布景：`apply(theme_id, room_type, has_north)` 每次进房重建；柱廊 6 柱 + 房型主建筑（Chest/Stall/BossGate）+ 火盆，带贴地阴影/地面光晕/碰撞体/避让点 | `PALETTES` 各层配色、`_add_colonnade` 柱位与高度、`_build_battle/_build_treasure/_build_shop/_build_boss` 的摆位/尺寸、`handdrawn_prop.gdshader` 的 `levels/grain` |
+| `scripts/room_props.gd` | 局内手绘立牌式 3D 布景：`apply(theme_id, room_type, has_north)` 每次进房重建；柱廊 4 柱 + 房型主建筑（Chest/Stall/BossGate）+ 火盆，带贴地阴影/地面光晕/碰撞体/避让点 | `PALETTES` 各层配色、`_add_colonnade` 柱位与高度、`_build_battle/_build_treasure/_build_shop/_build_boss` 的摆位/尺寸、`handdrawn_prop.gdshader` 的 `levels/grain` |
 | `scripts/enemy.gd` | `setup(kind, floor_num, opts)`；`opts`: `tint` 主题染色、`elite` 小BOSS、`big_boss` 大BOSS、`name` 显示名；`_attack_table()` 红/蓝两招；状态机主循环；**模型外观**：`_setup_model()` 加载 glb、`_normalize_model()` 按 `model_fit.json` 归一化并换 shader 材质、`_build_anim_map()/_update_anim()` 动作状态机、`_update_facing()` 转向、`_update_visual()` 染色/闪白/红蓝脉冲 | `_attack_table()`、`setup()` 里的精英/大BOSS 倍率；换怪物模型见 `assets/models/enemies/README.txt` |
 | `scripts/weapons.gd` | 5 把武器的伤害/攻速/移速/特攻/大招数值与解锁列表 | `DATA` 里改数值；`unlocked` 是已解锁武器 |
 | `scripts/player.gd` | 输入移动、鼠标射线瞄准、按武器分派普攻/特攻/大招、闪避无敌、防御与防反、受伤与能量/蓝条；海克斯扩展属性（`attack_mult / special_mult / ult_mult / special_cost_mult / energy_gain_mult / counter_mult / hp_regen / kill_heal / coin_mult / berserk / revive_charges`）与复活 `_revive()` | `_do_normal()`、`_try_special()`、`_do_ultimate()`、`_on_guard_success()`、`_dmg_scale()` |
@@ -391,7 +392,7 @@
 注意：
 - 精灵高度在 `player.gd :: SPRITE_HEIGHT`、`enemy.gd :: setup()` 的 `sprite_height`、`main.gd :: ROCK_SPRITE_H / DOOR_SPRITE_H` 里调整；碰撞半径 `radius` 是单独的数值，可微调手感。
 - 替换贴图时建议把背景抠成透明并裁掉多余的透明边（否则角色会显得变小、浮空）。
-- **局内场景美术**：2D 底图在 `assets/backgrounds/`（同名覆盖 `{id}_battle.jpg` / `{id}_boss.jpg` 即可换图，让 Godot 导入一次）；手绘道具立牌在 `assets/props/`（同名覆盖 `{id}_{pillar|brazier|chest|stall|gate}.png`）；布景尺寸/位置/配色改 `scripts/room_props.gd`（`PALETTES`、`_add_colonnade / _build_battle / _build_treasure / _build_shop / _build_boss`），立牌色阶/纸纹改 `assets/shaders/handdrawn_prop.gdshader` 的 `levels / grain`，暗角强度改 `assets/shaders/vignette.gdshader`；房间大小/相机/门位改 `main.gd` 的 `ARENA / _cam_base / DOOR_POS / DOOR_ENTER_POS`。
+- **局内场景美术**：2D 底图在 `assets/backgrounds/`（同名覆盖 `{id}_battle.jpg` / `{id}_boss.jpg` 即可换图，让 Godot 导入一次；底图清晰度/锐化改 `assets/shaders/handdrawn_backdrop.gdshader` 的 `sharpen / contrast / saturation`，布局改 `main.gd :: BACKDROP_LAYOUT`，当前 `scale 1.0 / top 0` 为 1:1 整图显示）；手绘道具立牌在 `assets/props/`（同名覆盖 `{id}_{pillar|brazier|chest|stall|gate}.png`）；布景尺寸/位置/配色改 `scripts/room_props.gd`（`PALETTES`、`_add_colonnade / _build_battle / _build_treasure / _build_shop / _build_boss`），立牌色阶/纸纹改 `assets/shaders/handdrawn_prop.gdshader` 的 `levels / grain`，暗角强度改 `assets/shaders/vignette.gdshader`；房间大小/相机/门位改 `main.gd` 的 `ARENA / _cam_base / DOOR_POS / DOOR_ENTER_POS`；怪物墨边/明暗改 `assets/shaders/enemy_model.gdshader` 的 `ink / shade_floor`。
 
 ## 开发自检（改完代码可以跑一下）
 
@@ -416,8 +417,8 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 & $exe --headless --path . -s res://tools/economy_test.gd
 
 # 3.5 无头美术自检（2D 底图 + 手绘立牌式布景 + 36×19 大房间）：20 张母版 + 25 张透明立牌素材存在 →
-#    房型→底图映射 → 5 套配色 → 放大房间/相机/可见梯形钳制/镜头跟随视差/暗角 →
-#    逐大层逐房型切换底图与手绘立牌（pillars/chest/stall/gate），宝箱/摊位/BOSS 巨门尺寸按主角校准、商店北门避让 → 缺图回退
+#    房型→底图映射 → 5 套配色 → 底图 1:1 显示 + 锐化 shader → 放大房间/相机/可见梯形钳制/镜头跟随视差/暗角 →
+#    逐大层逐房型切换底图与手绘立牌（pillars/chest/stall/gate），宝箱/摊位/BOSS 巨门尺寸按主角校准、商店北门避让、左右门完整在屏幕内 → 缺图回退
 & $exe --headless --path . -s res://tools/art_test.gd
 
 # 4. 自动开窗口跑一段，把 17 张截图存到系统临时目录（ember_*.png，末尾 6 张为 E 部分：pause/title/hub/hub_dialog/hub_teleport/hub_layer2）
@@ -432,7 +433,7 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 & $exe --path . -s res://tools/model_showcase.gd
 ```
 
-目前四套无头自检全部通过：`flow_test.gd` 137 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 469 项，共 **781 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对通过（其截图拼成 `docs/screenshots/scene_overview.jpg`）。
+目前四套无头自检全部通过：`flow_test.gd` 137 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 472 项，共 **784 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对通过（其截图拼成 `docs/screenshots/scene_overview.jpg`）。
 
 ## 后续路线建议
 

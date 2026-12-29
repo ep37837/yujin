@@ -342,15 +342,14 @@ func _add_brazier(pal: Dictionary, pos: Vector3, height: float, big: bool = fals
 	return n
 
 
-## 柱廊：远景柱（门两侧）+ 中景侧柱 + 近景压暗大柱，三层纵深把房间框起来
+## 柱廊：远景柱（后墙门两侧）+ 近景压暗大柱（画面两侧下方），两层纵深把房间框起来；
+## 原 1.32 倍放大底图时的中景侧柱已去掉——1:1 整图显示后它会和左右两侧的石门在屏幕上叠在一起。
 func _add_colonnade(pal: Dictionary) -> void:
 	_add_pillar(pal, Vector3(-7.8, 0, -6.8), 4.6)
 	_add_pillar(pal, Vector3(7.8, 0, -6.8), 4.6)
-	_add_pillar(pal, Vector3(-15.2, 0, 2.2), 4.4)
-	_add_pillar(pal, Vector3(15.2, 0, 2.2), 4.4)
-	var fg_tint := Color(0.20, 0.24, 0.38)   # 近景压成偏冷剪影，像《哈迪斯》的前景暗柱
-	_add_pillar(pal, Vector3(-13.8, 0, 5.4), 5.4, fg_tint)
-	_add_pillar(pal, Vector3(13.8, 0, 5.4), 5.4, fg_tint)
+	var fg_tint := Color(0.30, 0.34, 0.48)   # 近景压成偏冷剪影，但保留石柱纹理，像《哈迪斯》的前景暗柱
+	_add_pillar(pal, Vector3(-10.8, 0, 5.6), 5.4, fg_tint)
+	_add_pillar(pal, Vector3(10.8, 0, 5.6), 5.4, fg_tint)
 
 
 # ================================================================ 各房型布景

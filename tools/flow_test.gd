@@ -520,6 +520,7 @@ func _run() -> void:
 	# ============================================================ 12) 死亡 → 结算 → 重新选武器
 	print("12) 死亡结算 → 重新回到武器选择")
 	p._invuln = 0.0
+	p.revive_charges = 0   # 前面随机选到的海克斯可能是「不死鸟之羽」，这里要测死亡结算，固定清掉复活次数
 	p.take_damage(99999.0, "red")
 	await process_frame
 	_check(main.state == PState.GAME_OVER, "玩家死亡后进入 GAME_OVER")

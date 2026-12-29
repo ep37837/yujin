@@ -138,9 +138,12 @@ func _run() -> void:
 	_check(not main.floor_mesh.visible, "2D 底图启用时 3D 地砖网格隐藏")
 	_check(main._wall_visuals.size() == 8 and not main._wall_visuals[0].visible, "2D 底图启用时 3D 墙体网格隐藏（碰撞体保留）")
 	_check(main._props.visible and main._props.feature == "pillars", "冷启动即生成战斗房柱廊（pillars）")
-	_check(main._props.prop_count("pillar") == 6, "战斗房柱廊 6 根石柱（实际 %d）" % main._props.prop_count("pillar"))
+	_check(main._props.prop_count("pillar") == 4, "战斗房柱廊 4 根石柱（实际 %d）" % main._props.prop_count("pillar"))
 	_check(main._props.prop_count("brazier") == 2, "战斗房 2 个火盆（实际 %d）" % main._props.prop_count("brazier"))
-	_check(main._props.obstacle_points().size() == 8, "柱廊 6 柱 + 2 火盆登记为刷怪/岩石避让点")
+	_check(main._props.obstacle_points().size() == 6, "柱廊 4 柱 + 2 火盆登记为刷怪/岩石避让点")
+	_check(main._backdrop_mat is ShaderMaterial and main._backdrop_mat.shader != null and main._backdrop_mat.shader.resource_path.ends_with("handdrawn_backdrop.gdshader"), "2D 底图用手绘底图 shader（1:1 采样 + 轻度锐化）")
+	var lay: Dictionary = main.BACKDROP_LAYOUT.get("battle", {})
+	_check(is_equal_approx(float(lay.get("scale", 0.0)), 1.0) and is_equal_approx(float(lay.get("top", -1.0)), 0.0), "2D 底图 1:1 铺满全屏（不放大拉伸，避免发糊）")
 	_check(main._vignette_layer != null and main._vignette_layer.visible and main._vignette_layer.layer == 0, "屏幕暗角存在且位于 3D 之上、HUD 之下")
 	var p1: Node3D = main._props.find_child("Pillar1", true, false) as Node3D
 	if p1 != null:
@@ -166,6 +169,9 @@ func _run() -> void:
 		if absf(ep.x) > main.ARENA.end.x or absf(ep.z) > main.ARENA.end.y:
 			door_ok = false
 	_check(door_ok, "四扇门与进房站位都在放大后的房间内")
+	var dw: Vector2 = main.camera.unproject_position(main.DOOR_POS["W"])
+	var de: Vector2 = main.camera.unproject_position(main.DOOR_POS["E"])
+	_check(dw.x > 40.0 and de.x < 1240.0, "左右两侧石门完整落在屏幕内（W.x=%.0f / E.x=%.0f）" % [dw.x, de.x])
 	var near_clamp: Vector3 = main._clamp_xz(Vector3(100.0, 0.0, 9.0))
 	_check(absf(near_clamp.x) < 17.3 and absf(near_clamp.x) <= main._visible_half_width(near_clamp.z), "靠近屏幕下方的角落按可见梯形收窄（x=%.1f）" % near_clamp.x)
 	var far_clamp: Vector3 = main._clamp_xz(Vector3(-100.0, 0.0, -8.0))
@@ -209,11 +215,11 @@ func _run() -> void:
 				await physics_frame
 			var expect: String = main.backdrop_path(tid, rtype)
 			_check(main._backdrop_path_now == expect and main._backdrop.visible, "第 %d 大层 %s 房 → 2D 底图 %s" % [li + 1, rtype, expect.get_file()])
-			_check(main._backdrop_mat.albedo_color == main.backdrop_tint_for(rtype), "第 %d 大层 %s 房 → 底图氛围色正确" % [li + 1, rtype])
+			_check(main._backdrop_mat.get_shader_parameter("tint") == main.backdrop_tint_for(rtype), "第 %d 大层 %s 房 → 底图氛围色正确" % [li + 1, rtype])
 			var want_feat: String = EXPECT_FEATURE[rtype]
 			_check(main._props.visible and main._props.feature == want_feat, "第 %d 大层 %s 房 → 布景 %s" % [li + 1, rtype, want_feat])
 			_check(main._props.theme_id == tid, "第 %d 大层 %s 房布景主题 = %s" % [li + 1, rtype, tid])
-			_check(main._props.prop_count("pillar") == 6, "第 %d 大层 %s 房有 6 根手绘石柱" % [li + 1, rtype])
+			_check(main._props.prop_count("pillar") == 4, "第 %d 大层 %s 房有 4 根手绘石柱" % [li + 1, rtype])
 			_check(main._props.get_child_count() > 0, "第 %d 大层 %s 房布景节点已生成" % [li + 1, rtype])
 			feat_count[want_feat] = int(feat_count.get(want_feat, 0)) + 1
 			match rtype:

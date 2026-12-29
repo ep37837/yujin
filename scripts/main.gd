@@ -26,6 +26,7 @@ const SaveData := preload("res://scripts/save_data.gd")
 const Economy := preload("res://scripts/economy.gd")
 const RoomProps := preload("res://scripts/room_props.gd")
 const VIGNETTE_SHADER := preload("res://assets/shaders/vignette.gdshader")
+const BACKDROP_SHADER := preload("res://assets/shaders/handdrawn_backdrop.gdshader")
 const PLAYER_TEX := preload("res://assets/sprites/player.png")
 const ROCK_TEX := preload("res://assets/sprites/rock.png")
 const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
@@ -37,17 +38,18 @@ const BACKDROP_DIR := "res://assets/backgrounds/"
 const VIEW_W := 1280.0
 const VIEW_H := 720.0
 const BACKDROP_DIST := 40.0      # 背景板挂在相机前方多远（要大于场景里所有物体的距离）
-# 2D 手绘底图铺满全屏（保留手绘观感），地面之上再叠一层手绘立牌式 3D 布景（柱子/火盆/骷髅/宝箱/摊位/BOSS 巨门），
-# 近大远小 + 真实遮挡 + 镜头跟随视差 + 前景压暗大柱，制造真正的纵深与 3D 感，见 scripts/room_props.gd。
-# 战斗 / 宝箱 / 商店房用同一张大层战斗房手绘图当底图（地面线对齐可走区域），
-# 宝箱房、商店房各自的不同主视觉改由按主角 2.35m 校准的手绘立牌承担——原画里的宝箱/摊主画得太大，
-# 和主角站一起比例失调，所以不再整张铺到屏幕上（20 张母版仍保留在 assets/backgrounds/ 作设定图）。
+# 2D 手绘底图按 1:1 铺满全屏（1920×1080 源图缩到 1280×720 显示，不放大拉伸，墨线才清晰不糊）；
+# 地面之上再叠一层手绘立牌式 3D 布景（柱子/火盆/宝箱/摊位/BOSS 巨门），
+# 近大远小 + 真实遮挡 + 镜头跟随视差 + 暗角，制造真正的纵深与 3D 感，见 scripts/room_props.gd。
+# 战斗 / 宝箱 / 商店房用同一张大层战斗房手绘图当底图（整张原画就是一个完整房间，地面线对齐可走区域），
+# 宝箱房、商店房各自的不同主视觉由按主角 2.35m 校准的手绘立牌承担（原画里的宝箱/摊主画得太大，
+# 和主角站一起比例失调，所以不再整张铺到屏幕上；20 张母版仍保留在 assets/backgrounds/ 作设定图）。
 # BOSS 房用大层 BOSS 房手绘图（本身是远景巨门/祭坛，没有近景人物，比例没问题）+ 手绘 BOSS 巨门立牌。
 const BACKDROP_LAYOUT := {
-	"battle": {"scale": 1.32, "top": -228.0},
-	"treasure": {"scale": 1.32, "top": -228.0},
-	"shop": {"scale": 1.32, "top": -228.0},
-	"boss": {"scale": 1.32, "top": -228.0},
+	"battle": {"scale": 1.0, "top": 0.0},
+	"treasure": {"scale": 1.0, "top": 0.0},
+	"shop": {"scale": 1.0, "top": 0.0},
+	"boss": {"scale": 1.0, "top": 0.0},
 }
 
 # 房间氛围染色（乘在 2D 底图上，让宝箱房/商店房和战斗房有色调区别）
@@ -75,14 +77,14 @@ const DOOR_SPRITE_H := 2.25
 const DOOR_POS := {
 	"N": Vector3(0.0, 0.0, -9.0),
 	"S": Vector3(0.0, 0.0, 9.0),
-	"W": Vector3(-17.5, 0.0, 0.0),
-	"E": Vector3(17.5, 0.0, 0.0),
+	"W": Vector3(-15.0, 0.0, 0.0),
+	"E": Vector3(15.0, 0.0, 0.0),
 }
 const DOOR_ENTER_POS := {
 	"N": Vector3(0.0, 0.0, 6.8),
 	"S": Vector3(0.0, 0.0, -6.8),
-	"W": Vector3(14.4, 0.0, 0.0),
-	"E": Vector3(-14.4, 0.0, 0.0),
+	"W": Vector3(12.0, 0.0, 0.0),
+	"E": Vector3(-12.0, 0.0, 0.0),
 }
 const DOOR_TRIGGER_DIST := 1.25   # 清空房间后，走到离门多近就切换房间
 const PICKUP_DIST := 1.2          # 宝箱结晶 / 商店商品的交互距离
@@ -121,7 +123,7 @@ var _shake_t: float = 0.0
 
 # 手绘场景背景板
 var _backdrop: MeshInstance3D = null          # 挂在相机下的背景大平面
-var _backdrop_mat: StandardMaterial3D = null
+var _backdrop_mat: ShaderMaterial = null
 var _backdrop_cache: Dictionary = {}          # 贴图路径 -> Texture2D（加载过一次就缓存）
 var _wall_visuals: Array = []                 # 墙体网格 + 墙顶压边（换背景板时隐藏，碰撞体保留）
 var _backdrop_path_now: String = ""           # 当前显示的背景图路径（空 = 没加载到，退回 3D 地砖+墙体）
@@ -197,13 +199,11 @@ func _setup_vignette() -> void:
 
 
 ## 创建手绘场景背景板：一块挂在相机前 40m 的无光照大平面，始终铺满屏幕、不会被 3D 物体挡住
+## 用 handdrawn_backdrop.gdshader：1:1 采样 + 轻度锐化/对比，避免底图发糊
 func _setup_backdrop() -> void:
 	var q := QuadMesh.new()
-	_backdrop_mat = StandardMaterial3D.new()
-	_backdrop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_backdrop_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	_backdrop_mat.disable_receive_shadows = true
-	_backdrop_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_backdrop_mat = ShaderMaterial.new()
+	_backdrop_mat.shader = BACKDROP_SHADER
 	q.material = _backdrop_mat
 	_backdrop = MeshInstance3D.new()
 	_backdrop.name = "SceneBackdrop"
@@ -244,8 +244,8 @@ func _apply_room_backdrop(theme: Dictionary, room_type: String, has_north: bool 
 		if _props != null:
 			_props.clear_props()
 		return false
-	_backdrop_mat.albedo_texture = tex
-	_backdrop_mat.albedo_color = backdrop_tint_for(room_type)
+	_backdrop_mat.set_shader_parameter("albedo_tex", tex)
+	_backdrop_mat.set_shader_parameter("tint", backdrop_tint_for(room_type))
 	_layout_backdrop(BACKDROP_LAYOUT.get(key, BACKDROP_LAYOUT["battle"]))
 	_set_backdrop_active(true)
 	_backdrop_path_now = path
@@ -714,7 +714,8 @@ func _pickup_crystal(node: Node) -> void:
 
 ## 商店房：三件商品摆在房间中央，走近且金币足够就自动购买（商品表见 economy.gd :: SHOP_OFFERS）
 func _spawn_shop_items() -> void:
-	var xs := [-3.4, 0.0, 3.4]
+	# 房间放大后三件商品横向拉开，避免名称/价格文字互相叠在一起看不清
+	var xs := [-4.8, 0.0, 4.8]
 	for i in Economy.SHOP_OFFERS.size():
 		var offer: Dictionary = Economy.SHOP_OFFERS[i]
 		var root := Node3D.new()
