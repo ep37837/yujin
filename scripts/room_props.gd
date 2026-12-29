@@ -412,6 +412,83 @@ func _box(size: Vector3, pos: Vector3, col: Color, parent: Node3D = null, rot: V
 	return mi
 
 
+func _cylinder_p(rt: float, rb: float, h: float, pos: Vector3, col: Color, parent: Node3D = null, rot: Vector3 = Vector3.ZERO, opts: Dictionary = {}, segs: int = 10) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = rt
+	cm.bottom_radius = rb
+	cm.height = h
+	cm.radial_segments = segs
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = _flat_mat(col, opts)
+	mi.position = pos
+	mi.rotation = rot
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if opts.get("no_shadow", false) else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	(parent if parent != null else _root).add_child(mi)
+	return mi
+
+
+func _sphere_p(scl: Vector3, pos: Vector3, col: Color, parent: Node3D = null, rot: Vector3 = Vector3.ZERO, opts: Dictionary = {}, segs: int = 10) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = segs
+	sm.rings = maxi(segs / 2, 4)
+	mi.mesh = sm
+	mi.material_override = _flat_mat(col, opts)
+	mi.position = pos
+	mi.rotation = rot
+	mi.scale = scl
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if opts.get("no_shadow", false) else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	(parent if parent != null else _root).add_child(mi)
+	return mi
+
+
+func _torus_p(inner: float, outer: float, pos: Vector3, col: Color, parent: Node3D = null, rot: Vector3 = Vector3.ZERO, opts: Dictionary = {}, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = inner
+	tm.outer_radius = outer
+	tm.rings = 14
+	tm.ring_segments = 6
+	mi.mesh = tm
+	mi.material_override = _flat_mat(col, opts)
+	mi.position = pos
+	mi.rotation = rot
+	mi.scale = scl
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if opts.get("no_shadow", false) else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	(parent if parent != null else _root).add_child(mi)
+	return mi
+
+
+## 小三角旗（彩旗用）：中间略折的布片
+func _tri_pennant(width: float, height: float, col: Color, pos: Vector3, parent: Node3D = null, yaw: float = 0.0, opts: Dictionary = {}) -> MeshInstance3D:
+	var w2: float = width * 0.5
+	var verts := PackedVector3Array([
+		Vector3(-w2, 0.0, 0.0), Vector3(0.0, 0.0, 0.035), Vector3(w2, 0.0, 0.0),
+		Vector3(0.0, -height, 0.045),
+	])
+	var normals := PackedVector3Array([Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1)])
+	var idx := PackedInt32Array([0, 1, 3, 1, 2, 3])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = _flat_mat(col, opts)
+	mi.position = pos
+	mi.rotation.y = yaw
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if opts.get("no_shadow", false) else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	(parent if parent != null else _root).add_child(mi)
+	return mi
+
+
 func _add_light(pos: Vector3, color: Color, energy: float, range_m: float, flicker: bool = true, glow_size: float = 0.0, parent: Node3D = null) -> OmniLight3D:
 	var li := OmniLight3D.new()
 	li.position = pos
@@ -569,6 +646,13 @@ func _town_house(x: float, z: float, rot_y: float, w: float, h: float, d: float,
 		_box(Vector3(0.12, 0.14, d + 0.08), Vector3(sx * (w * 0.5 + 0.02), 0.55 + h * 0.52, 0.0), timber, house, Vector3.ZERO, {"ink": 0.84})
 		var brace: MeshInstance3D = _box(Vector3(0.13, h * 0.8, 0.1), Vector3(sx * w * 0.24, 0.55 + h * 0.5, d * 0.5 + 0.04), timber, house, Vector3.ZERO, {"ink": 0.84})
 		brace.rotation.z = -sx * deg_to_rad(22.0)
+	# 正面窗下腰梁（把上下层木构分开）
+	_box(Vector3(w * 0.94, 0.12, 0.1), Vector3(0.0, 0.55 + h * 0.39, d * 0.5 + 0.035), timber, house, Vector3.ZERO, {"ink": 0.84})
+	# 石基块：沿正面底脚砌一排深浅不一的条石
+	for bi in 4:
+		var bx: float = -w * 0.36 + float(bi) * (w * 0.72 / 3.0)
+		var bcol: Color = stone * (1.22 if bi % 2 == 0 else 0.82)
+		_box(Vector3(w * 0.72 / 3.0 - 0.04, 0.34, 0.09), Vector3(bx, 0.19 + 0.03 * float(bi % 2), d * 0.5 + 0.135), bcol, house, Vector3.ZERO, {"ink": 0.86})
 	# 前门：石框 + 竖木板门 + 铁环门把 + 木门楣
 	_box(Vector3(0.2, 1.16, 0.16), Vector3(-0.39, 1.08, d * 0.5 + 0.04), stone * 0.9, house, Vector3.ZERO, {"ink": 0.84})
 	_box(Vector3(0.2, 1.16, 0.16), Vector3(0.39, 1.08, d * 0.5 + 0.04), stone * 0.9, house, Vector3.ZERO, {"ink": 0.84})
@@ -577,6 +661,12 @@ func _town_house(x: float, z: float, rot_y: float, w: float, h: float, d: float,
 		_box(Vector3(0.035, 1.02, 0.03), Vector3(dx, 1.04, d * 0.5 + 0.115), Color(0.13, 0.085, 0.055), house, Vector3.ZERO, {"ink": 0.7})
 	_box(Vector3(0.92, 0.15, 0.16), Vector3(0.0, 1.66, d * 0.5 + 0.03), timber, house, Vector3.ZERO, {"ink": 0.84})
 	_box(Vector3(0.1, 0.1, 0.05), Vector3(0.17, 1.03, d * 0.5 + 0.125), CAPITAL_IRON, house, Vector3.ZERO, {"ink": 0.54})
+	# 门前石阶 + 两条铁铰链带 + 门环
+	_box(Vector3(0.86, 0.11, 0.28), Vector3(0.0, 0.055, d * 0.5 + 0.24), stone * 1.16, house, Vector3.ZERO, {"ink": 0.84})
+	for hy in [0.72, 1.34]:
+		_box(Vector3(0.44, 0.06, 0.035), Vector3(-0.09, hy, d * 0.5 + 0.125), CAPITAL_IRON, house, Vector3.ZERO, {"ink": 0.76})
+		_sphere_p(Vector3(0.025, 0.025, 0.02), Vector3(0.10, hy, d * 0.5 + 0.135), CAPITAL_IRON, house, Vector3.ZERO, {"ink": 0.76}, 6)
+	_torus_p(0.036, 0.062, Vector3(0.17, 1.01, d * 0.5 + 0.155), CAPITAL_IRON, house, Vector3.ZERO, {"ink": 0.7}, Vector3(1.0, 1.0, 0.5))
 	# 正面的两扇暖光窗 + 木窗板 + 木花箱
 	if w >= 2.8:
 		for sx in [-1.0, 1.0]:
@@ -586,10 +676,15 @@ func _town_house(x: float, z: float, rot_y: float, w: float, h: float, d: float,
 			_box(Vector3(0.36, 0.40, 0.05), Vector3(wx, wy, d * 0.5 + 0.085), Color(1.0, 0.72, 0.34), house, Vector3.ZERO, {"ink": 0.3, "glow": 0.95, "glow_color": Color(1.0, 0.62, 0.26)})
 			for sh in [-1.0, 1.0]:
 				_box(Vector3(0.15, 0.46, 0.055), Vector3(wx + sh * 0.335, wy, d * 0.5 + 0.07), CAPITAL_WOOD_DK, house, Vector3.ZERO, {"ink": 0.82})
+			# 十字窗棂
+			_box(Vector3(0.04, 0.43, 0.035), Vector3(wx, wy, d * 0.5 + 0.112), CAPITAL_WOOD_DK, house, Vector3.ZERO, {"ink": 0.8})
+			_box(Vector3(0.39, 0.04, 0.035), Vector3(wx, wy, d * 0.5 + 0.112), CAPITAL_WOOD_DK, house, Vector3.ZERO, {"ink": 0.8})
 			_box(Vector3(0.6, 0.15, 0.2), Vector3(wx, wy - 0.37, d * 0.5 + 0.14), CAPITAL_WOOD_DK, house, Vector3.ZERO, {"ink": 0.82})
 			_box(Vector3(0.5, 0.11, 0.15), Vector3(wx, wy - 0.30, d * 0.5 + 0.14), Color(0.2, 0.36, 0.2), house, Vector3.ZERO, {"ink": 0.76})
 			_box(Vector3(0.1, 0.1, 0.1), Vector3(wx - 0.13, wy - 0.23, d * 0.5 + 0.15), Color(0.74, 0.22, 0.18), house, Vector3.ZERO, {"ink": 0.6})
 			_box(Vector3(0.1, 0.1, 0.1), Vector3(wx + 0.11, wy - 0.23, d * 0.5 + 0.15), Color(0.84, 0.66, 0.24), house, Vector3.ZERO, {"ink": 0.6})
+			_sphere_p(Vector3(0.055, 0.055, 0.055), Vector3(wx - 0.01, wy - 0.25, d * 0.5 + 0.165), Color(0.78, 0.42, 0.24), house, Vector3.ZERO, {"ink": 0.62}, 6)
+			_sphere_p(Vector3(0.05, 0.05, 0.05), Vector3(wx + 0.16, wy - 0.26, d * 0.5 + 0.15), Color(0.86, 0.76, 0.42), house, Vector3.ZERO, {"ink": 0.62}, 6)
 	# 两侧山墙的暖光窗（回廊两侧的屋子转 90° 后，镜头主要看到山墙这一面）
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
@@ -630,6 +725,8 @@ func _town_house(x: float, z: float, rot_y: float, w: float, h: float, d: float,
 		for sz in [-1.0, 1.0]:
 			var brace: MeshInstance3D = _box(Vector3(0.075, brace_len, 0.11), Vector3(gx + sx * 0.055, top_y + roof_h * 0.40, sz * d * 0.115), timber, house, Vector3.ZERO, {"ink": 0.84})
 			brace.rotation.x = atan2(-sz * d * 0.235, roof_h * 0.74)
+	# 屋顶瓦垄/茅草层、封檐板、椽尾、老虎窗
+	_add_house_roof_detail(house, top_y, roof_h, w, d, roof_col, stone, wall_col, opts)
 	# 屋檐压边（深色老木一圈，把屋顶和墙身收口）
 	_box(Vector3(w + 1.04, 0.17, d + 1.04), Vector3(0.0, top_y - 0.02, 0.0), timber, house, Vector3.ZERO, {"ink": 0.84})
 	# 石烟囱
@@ -639,6 +736,52 @@ func _town_house(x: float, z: float, rot_y: float, w: float, h: float, d: float,
 	if opts.get("obstacle", false):
 		_add_obstacle(x, z, maxf(w, d) * 0.55)
 	return house
+
+
+## 民宅屋顶细节：双坡屋面叠瓦/茅草层、山墙封檐板、檐口挂板与椽尾、正面老虎窗
+func _add_house_roof_detail(house: Node3D, top_y: float, roof_h: float, w: float, d: float, roof_col: Color, stone: Color, wall_col: Color, opts: Dictionary) -> void:
+	var roof_span: float = d + 0.95
+	var roof_len: float = w + 0.06
+	var slope_len: float = sqrt(pow(roof_span * 0.5, 2.0) + roof_h * roof_h)
+	var ang: float = atan2(roof_h, roof_span * 0.5)
+	var rows: int = int(opts.get("roof_rows", 5))
+	for sz in [-1.0, 1.0]:
+		for r in rows:
+			var f: float = (float(r) + 0.5) / float(rows)
+			var strip_col: Color = roof_col.lightened(0.075) if r % 2 == 0 else roof_col.darkened(0.095)
+			var strip_len: float = slope_len / float(rows) * 1.10
+			var py: float = top_y + roof_h * (1.0 - f) - 0.03 + cos(ang) * 0.048
+			var pz: float = sz * (roof_span * 0.5 * f) + sz * sin(ang) * 0.048
+			_box(Vector3(roof_len + 0.02, 0.05, strip_len), Vector3(0.0, py, pz), strip_col, house, Vector3(sz * ang, 0.0, 0.0), {"ink": 0.84})
+		# 檐口封檐板 + 椽尾
+		_box(Vector3(roof_len + 0.08, 0.12, 0.11), Vector3(0.0, top_y - 0.075, sz * (roof_span * 0.5 - 0.02)), CAPITAL_WOOD_DK, house, Vector3.ZERO, {"ink": 0.86})
+		if sz > 0.0:
+			for rx in [-0.38, -0.19, 0.0, 0.19, 0.38]:
+				_box(Vector3(0.10, 0.11, 0.24), Vector3(float(rx) * w, top_y - 0.13, d * 0.5 + 0.32), CAPITAL_WOOD, house, Vector3.ZERO, {"ink": 0.84})
+	# 山墙封檐板（沿两边坡顺下来）
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var by: float = top_y + roof_h * 0.5 - 0.03 + cos(ang) * 0.055
+			var bz: float = sz * (roof_span * 0.25) + sz * sin(ang) * 0.055
+			_box(Vector3(0.12, 0.12, slope_len + 0.08), Vector3(sx * (w * 0.5 + 0.085), by, bz), CAPITAL_WOOD_DK, house, Vector3(sz * ang, 0.0, 0.0), {"ink": 0.86})
+	# 正面老虎窗（够宽的屋子才有）
+	if w >= 4.15 and roof_h >= 1.25 and opts.get("dormer", true):
+		var dx: float = -w * 0.16
+		var dz: float = d * 0.135
+		var f_dz: float = clampf((dz + 0.06) / (roof_span * 0.5), 0.0, 0.9)
+		var sy: float = top_y + roof_h * (1.0 - f_dz) - 0.03
+		var dy: float = sy + 0.16
+		# 老虎窗墙身 + 正面暖窗
+		_box(Vector3(0.66, 0.56, 0.52), Vector3(dx, dy, dz), wall_col.darkened(0.05), house, Vector3.ZERO, {"ink": 0.84})
+		for cx in [-1.0, 1.0]:
+			_box(Vector3(0.1, 0.58, 0.09), Vector3(dx + cx * 0.30, dy, dz + 0.255), CAPITAL_TIMBER, house, Vector3.ZERO, {"ink": 0.84})
+		_box(Vector3(0.44, 0.36, 0.05), Vector3(dx, dy + 0.02, dz + 0.27), Color(0.14, 0.095, 0.07), house, Vector3.ZERO, {"ink": 0.8})
+		_box(Vector3(0.30, 0.25, 0.04), Vector3(dx, dy + 0.02, dz + 0.292), Color(1.0, 0.72, 0.34), house, Vector3.ZERO, {"ink": 0.3, "glow": 0.95, "glow_color": Color(1.0, 0.62, 0.26)})
+		_box(Vector3(0.035, 0.26, 0.03), Vector3(dx, dy + 0.02, dz + 0.312), CAPITAL_TIMBER, house, Vector3.ZERO, {"ink": 0.8})
+		# 老虎窗小双坡顶
+		for sx2 in [-1.0, 1.0]:
+			_box(Vector3(0.40, 0.055, 0.80), Vector3(dx + sx2 * 0.19, dy + 0.34, dz), roof_col.darkened(0.12), house, Vector3(0.0, 0.0, -sx2 * deg_to_rad(34.0)), {"ink": 0.84})
+		_box(Vector3(0.05, 0.07, 0.84), Vector3(dx, dy + 0.46, dz), CAPITAL_WOOD_DK, house, Vector3.ZERO, {"ink": 0.84})
 
 
 ## 中世纪城楼 / 圆塔：粗石塔身 + 两道砌石腰线 + 暗铜箍 + 城垛齿 + 深色旧瓦锥顶 + 暗铜顶珠 + 箭窗 / 暖光窗
@@ -694,6 +837,8 @@ func _town_tower(x: float, z: float, radius: float, h: float, roof_h: float, roo
 		var ang: float = TAU * float(i) / 8.0
 		var mb: MeshInstance3D = _box(Vector3(radius * 0.42, 0.42, radius * 0.3), Vector3(cos(ang) * radius * 0.96, h + 0.18, sin(ang) * radius * 0.96), stone, tw, Vector3.ZERO, {"ink": 0.84})
 		mb.rotation.y = -ang - PI * 0.5
+		var cap: MeshInstance3D = _box(Vector3(radius * 0.48, 0.09, radius * 0.36), Vector3(cos(ang) * radius * 0.96, h + 0.435, sin(ang) * radius * 0.96), stone * 1.18, tw, Vector3.ZERO, {"ink": 0.84})
+		cap.rotation.y = -ang - PI * 0.5
 	# 锥顶 + 暗铜顶珠
 	var roof := MeshInstance3D.new()
 	var rm := CylinderMesh.new()
@@ -716,9 +861,62 @@ func _town_tower(x: float, z: float, radius: float, h: float, roof_h: float, roo
 	fin.material_override = _flat_mat(bronze, {"ink": 0.55, "glow": 0.25, "glow_color": bronze})
 	fin.position = Vector3(0.0, h + 0.36 + roof_h + radius * 0.06, 0.0)
 	tw.add_child(fin)
-	# 正面箭窗 + 暖光窗
+	# 石基座 + 塔脚扶壁
+	_cylinder_p(radius * 1.10, radius * 1.19, 0.44, Vector3(0.0, 0.22, 0.0), stone * 0.76, tw, Vector3.ZERO, {"ink": 0.86}, 14)
+	for bi in 4:
+		var ba: float = PI * 0.25 + PI * 0.5 * float(bi)
+		var but: MeshInstance3D = _box(Vector3(radius * 0.34, 1.15, radius * 0.30), Vector3(cos(ba) * radius * 1.04, 0.56, sin(ba) * radius * 1.04), stone * 0.88, tw, Vector3.ZERO, {"ink": 0.86})
+		but.rotation.y = PI * 0.5 - ba
+		var bcap: MeshInstance3D = _box(Vector3(radius * 0.42, 0.14, radius * 0.38), Vector3(cos(ba) * radius * 1.05, 1.18, sin(ba) * radius * 1.05), stone * 1.12, tw, Vector3.ZERO, {"ink": 0.84})
+		bcap.rotation.y = PI * 0.5 - ba
+	# 塔身错缝砌石（三圈深浅条石，绕塔身凸出一点）
+	for row in 3:
+		var fy: float = [0.20, 0.43, 0.66][row]
+		var ry: float = h * fy
+		var rr: float = radius * (1.06 - 0.12 * fy) + 0.015
+		var cnt: int = 9
+		for i in cnt:
+			var a2: float = TAU * (float(i) + (0.5 if row % 2 == 1 else 0.0)) / float(cnt)
+			if abs(sin(a2) - 1.0) < 0.15 or abs(sin(a2) + 1.0) < 0.15:
+				continue
+			var bcol2: Color = stone * (1.18 if (i + row) % 2 == 0 else 0.80)
+			var blk: MeshInstance3D = _box(Vector3(radius * 0.34, 0.21, 0.14), Vector3(cos(a2) * rr, ry + 0.05 * float((i % 3) - 1), sin(a2) * rr), bcol2, tw, Vector3.ZERO, {"ink": 0.86})
+			blk.rotation.y = PI * 0.5 - a2
+	# 城垛下挑檐石线
+	_cylinder_p(radius * 1.03, radius * 0.98, 0.16, Vector3(0.0, h + 0.02, 0.0), stone * 0.82, tw, Vector3.ZERO, {"ink": 0.84}, 14)
+	# 塔顶旧木檐口环 + 锥顶叠瓦环（四层瓦圈，深浅相间）
+	_cylinder_p(radius * 1.21, radius * 1.23, 0.13, Vector3(0.0, h + 0.365, 0.0), CAPITAL_WOOD_DK, tw, Vector3.ZERO, {"ink": 0.86}, 12)
+	for ti in 4:
+		var tf: float = 0.14 + 0.21 * float(ti)
+		var tr: float = radius * 1.16 * (1.0 - tf)
+		var tcol: Color = roof_col.lightened(0.07) if ti % 2 == 0 else roof_col.darkened(0.10)
+		_cylinder_p(maxf(tr - 0.03, 0.02), tr + 0.055, 0.13, Vector3(0.0, h + 0.36 + roof_h * tf, 0.0), tcol, tw, Vector3.ZERO, {"ink": 0.84}, 12)
+	# 顶珠上的木旗杆 + 酒红小旗 + 金球
+	var top_y: float = h + 0.36 + roof_h + radius * 0.12
+	_cylinder_p(0.035, 0.045, 0.95, Vector3(0.0, top_y + 0.46, 0.0), CAPITAL_WOOD_DK, tw, Vector3.ZERO, {"ink": 0.82}, 6)
+	_sphere_p(Vector3(0.085, 0.085, 0.085), Vector3(0.0, top_y + 0.95, 0.0), bronze, tw, Vector3.ZERO, {"ink": 0.6, "glow": 0.25, "glow_color": bronze}, 8)
+	_box(Vector3(0.56, 0.055, 0.055), Vector3(0.26, top_y + 0.78, 0.0), CAPITAL_WOOD_DK, tw, Vector3.ZERO, {"ink": 0.82})
+	_tri_pennant(0.62, 0.30, CAPITAL_WINE, Vector3(0.54, top_y + 0.76, 0.0), tw, 0.0, {"ink": 0.82})
+	_tri_pennant(0.34, 0.22, CAPITAL_OCHRE, Vector3(0.54, top_y + 0.76, 0.03), tw, 0.0, {"ink": 0.82})
+	# 塔底木门：石拱门框 + 竖木板门 + 铁铰链 + 石阶
+	var dz: float = radius * 1.02
+	_box(Vector3(radius * 0.62, 1.32, 0.14), Vector3(0.0, 0.66, dz), CAPITAL_WOOD_DK, tw, Vector3.ZERO, {"ink": 0.84})
+	for px in [-1.0, 1.0]:
+		_box(Vector3(0.14, 1.42, 0.18), Vector3(px * radius * 0.37, 0.71, dz + 0.01), stone * 1.12, tw, Vector3.ZERO, {"ink": 0.84})
+	_box(Vector3(radius * 0.88, 0.2, 0.2), Vector3(0.0, 1.46, dz + 0.01), stone * 1.16, tw, Vector3.ZERO, {"ink": 0.84})
+	for hy2 in [0.42, 0.95]:
+		_box(Vector3(radius * 0.50, 0.055, 0.035), Vector3(0.0, hy2, dz + 0.078), CAPITAL_IRON, tw, Vector3.ZERO, {"ink": 0.76})
+	_torus_p(0.032, 0.055, Vector3(radius * 0.16, 0.74, dz + 0.095), CAPITAL_IRON, tw, Vector3.ZERO, {"ink": 0.7}, Vector3(1, 1, 0.5))
+	_box(Vector3(radius * 0.96, 0.11, 0.34), Vector3(0.0, 0.055, dz + 0.16), stone * 1.14, tw, Vector3.ZERO, {"ink": 0.84})
+	# 正面箭窗（带石框）+ 暖光窗（带窗棂和石过梁）
 	_box(Vector3(0.24, 0.62, 0.12), Vector3(0.0, h * 0.52, radius * 0.97), Color(0.09, 0.08, 0.10), tw, Vector3.ZERO, {"ink": 0.7})
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(0.08, 0.70, 0.15), Vector3(sx * 0.16, h * 0.52, radius * 0.965), stone * 1.12, tw, Vector3.ZERO, {"ink": 0.84})
+	_box(Vector3(0.42, 0.08, 0.15), Vector3(0.0, h * 0.52 + 0.35, radius * 0.965), stone * 1.12, tw, Vector3.ZERO, {"ink": 0.84})
 	_box(Vector3(0.3, 0.44, 0.12), Vector3(0.0, h * 0.74, radius * 0.93), Color(1.0, 0.72, 0.34), tw, Vector3.ZERO, {"ink": 0.3, "glow": 0.85, "glow_color": Color(1.0, 0.62, 0.26)})
+	_box(Vector3(0.04, 0.44, 0.04), Vector3(0.0, h * 0.74, radius * 0.955), CAPITAL_WOOD_DK, tw, Vector3.ZERO, {"ink": 0.8})
+	_box(Vector3(0.30, 0.04, 0.04), Vector3(0.0, h * 0.74, radius * 0.955), CAPITAL_WOOD_DK, tw, Vector3.ZERO, {"ink": 0.8})
+	_box(Vector3(0.42, 0.08, 0.14), Vector3(0.0, h * 0.74 + 0.26, radius * 0.95), stone * 1.14, tw, Vector3.ZERO, {"ink": 0.84})
 	return tw
 
 
@@ -732,33 +930,64 @@ func _town_lamp(x: float, z: float, yaw: float = 0.0, energy: float = 1.0, range
 	_root.add_child(lamp)
 	prop_count += 1
 	var stone: Color = _tint(_theme["stone"]).lerp(Color(0.34, 0.32, 0.31), 0.65) * 0.74
-	# 石墩 + 老木柱 + 斜撑 + 横木
-	_box(Vector3(0.46, 0.26, 0.46), Vector3(0.0, 0.13, 0.0), stone, lamp, Vector3.ZERO, {"ink": 0.84})
-	_box(Vector3(0.17, 2.22, 0.17), Vector3(0.0, 1.37, 0.0), CAPITAL_WOOD_DK, lamp, Vector3.ZERO, {"ink": 0.84})
-	var brace: MeshInstance3D = _box(Vector3(0.1, 0.82, 0.1), Vector3(0.26, 2.04, 0.0), CAPITAL_WOOD_DK, lamp, Vector3.ZERO, {"ink": 0.84})
+	var bronze: Color = _theme["gold"] * 0.62
+	# 双层石墩（下层方石 + 上层斜角石）+ 老木柱 + 铁箍 + 斜撑 + 横木
+	_box(Vector3(0.52, 0.17, 0.52), Vector3(0.0, 0.085, 0.0), stone, lamp, Vector3.ZERO, {"ink": 0.86})
+	_box(Vector3(0.40, 0.16, 0.40), Vector3(0.0, 0.25, 0.0), stone * 1.14, lamp, Vector3.ZERO, {"ink": 0.86})
+	var base2: MeshInstance3D = _box(Vector3(0.34, 0.14, 0.34), Vector3(0.0, 0.24, 0.0), stone * 0.84, lamp, Vector3.ZERO, {"ink": 0.84})
+	base2.rotation.y = PI * 0.25
+	_box(Vector3(0.18, 2.18, 0.18), Vector3(0.0, 1.42, 0.0), CAPITAL_WOOD_DK, lamp, Vector3.ZERO, {"ink": 0.86})
+	# 柱身两道熟铁箍 + 木销
+	for iy in [0.46, 2.28]:
+		_box(Vector3(0.23, 0.075, 0.23), Vector3(0.0, iy, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.78})
+	_sphere_p(Vector3(0.03, 0.03, 0.03), Vector3(0.105, 1.46, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.74}, 6)
+	_sphere_p(Vector3(0.03, 0.03, 0.03), Vector3(0.105, 0.92, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.74}, 6)
+	# 柱顶小帽 + 主斜撑 + 副撑
+	_box(Vector3(0.27, 0.09, 0.27), Vector3(0.0, 2.54, 0.0), CAPITAL_WOOD, lamp, Vector3.ZERO, {"ink": 0.84})
+	var brace: MeshInstance3D = _box(Vector3(0.1, 0.86, 0.1), Vector3(0.25, 2.08, 0.0), CAPITAL_WOOD_DK, lamp, Vector3.ZERO, {"ink": 0.84})
 	brace.rotation.z = deg_to_rad(-48.0)
-	_box(Vector3(0.74, 0.13, 0.13), Vector3(0.28, 2.38, 0.0), CAPITAL_WOOD_DK, lamp, Vector3.ZERO, {"ink": 0.84})
-	# 铁钩 + 铁链
-	_box(Vector3(0.06, 0.1, 0.06), Vector3(0.58, 2.30, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.78})
-	_box(Vector3(0.045, 0.24, 0.045), Vector3(0.58, 2.14, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.78})
-	# 铁笼灯笼：发光灯芯 + 四角铁条 + 铁底 + 四棱铁皮顶盖
-	_box(Vector3(0.27, 0.3, 0.27), Vector3(0.58, 1.82, 0.0), Color(1.0, 0.70, 0.34), lamp, Vector3.ZERO, {"ink": 0.45, "glow": 1.6, "glow_color": Color(1.0, 0.6, 0.24)})
+	var brace2: MeshInstance3D = _box(Vector3(0.08, 0.46, 0.08), Vector3(0.20, 1.86, 0.0), CAPITAL_WOOD, lamp, Vector3.ZERO, {"ink": 0.84})
+	brace2.rotation.z = deg_to_rad(38.0)
+	_box(Vector3(0.80, 0.14, 0.14), Vector3(0.29, 2.39, 0.0), CAPITAL_WOOD_DK, lamp, Vector3.ZERO, {"ink": 0.86})
+	_box(Vector3(0.09, 0.2, 0.09), Vector3(0.65, 2.39, 0.0), CAPITAL_WOOD_DK, lamp, Vector3.ZERO, {"ink": 0.84})
+	# 铁钩 + 铁链（三节熟铁环相扣）
+	_box(Vector3(0.065, 0.11, 0.065), Vector3(0.58, 2.32, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.78})
+	_torus_p(0.042, 0.078, Vector3(0.58, 2.22, 0.0), CAPITAL_IRON, lamp, Vector3(0.0, PI * 0.5, 0.0), {"ink": 0.78}, Vector3(0.85, 1.35, 0.85))
+	_torus_p(0.042, 0.078, Vector3(0.58, 2.13, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.78}, Vector3(0.85, 1.35, 0.85))
+	_torus_p(0.042, 0.078, Vector3(0.58, 2.04, 0.0), CAPITAL_IRON, lamp, Vector3(0.0, PI * 0.5, 0.0), {"ink": 0.78}, Vector3(0.85, 1.35, 0.85))
+	# 铁笼灯笼：发光灯芯 + 四角铁柱 + 四面腰箍 + 铁底收口 + 顶盘 + 四棱铁皮顶盖 + 尖顶饰
+	_box(Vector3(0.27, 0.31, 0.27), Vector3(0.58, 1.80, 0.0), Color(1.0, 0.70, 0.34), lamp, Vector3.ZERO, {"ink": 0.45, "glow": 1.7, "glow_color": Color(1.0, 0.6, 0.24)})
 	for cx in [-1.0, 1.0]:
 		for cz in [-1.0, 1.0]:
-			_box(Vector3(0.045, 0.38, 0.045), Vector3(0.58 + cx * 0.145, 1.82, cz * 0.145), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.8})
-	_box(Vector3(0.35, 0.06, 0.35), Vector3(0.58, 1.62, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.8})
+			_box(Vector3(0.048, 0.40, 0.048), Vector3(0.58 + cx * 0.148, 1.80, cz * 0.148), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.82})
+	# 灯笼四面中腰细铁条 + 顶底横箍
+	for fy in [1.80]:
+		for cz2 in [-1.0, 1.0]:
+			_box(Vector3(0.30, 0.032, 0.028), Vector3(0.58, fy, cz2 * 0.152), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.8})
+			_box(Vector3(0.028, 0.032, 0.30), Vector3(0.58 + cz2 * 0.152, fy, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.8})
+	_box(Vector3(0.37, 0.055, 0.37), Vector3(0.58, 1.62, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.82})
+	_box(Vector3(0.34, 0.05, 0.34), Vector3(0.58, 1.565, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.82})
+	_sphere_p(Vector3(0.05, 0.065, 0.05), Vector3(0.58, 1.51, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.8}, 6)
+	# 顶盘 + 四坡铁皮盖 + 顶尖
+	_box(Vector3(0.44, 0.045, 0.44), Vector3(0.58, 1.975, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.82})
 	var cap := MeshInstance3D.new()
 	var cpm := CylinderMesh.new()
 	cpm.top_radius = 0.0
-	cpm.bottom_radius = 0.26
-	cpm.height = 0.2
+	cpm.bottom_radius = 0.29
+	cpm.height = 0.22
 	cpm.radial_segments = 4
 	cpm.rings = 1
 	cap.mesh = cpm
-	cap.material_override = _flat_mat(CAPITAL_IRON, {"ink": 0.8})
-	cap.position = Vector3(0.58, 2.0, 0.0)
+	cap.material_override = _flat_mat(CAPITAL_IRON, {"ink": 0.82})
+	cap.position = Vector3(0.58, 2.10, 0.0)
 	cap.rotation.y = PI * 0.25
 	lamp.add_child(cap)
+	_sphere_p(Vector3(0.05, 0.05, 0.05), Vector3(0.58, 2.235, 0.0), bronze, lamp, Vector3.ZERO, {"ink": 0.66, "glow": 0.25, "glow_color": bronze}, 8)
+	_cylinder_p(0.0, 0.04, 0.12, Vector3(0.58, 2.32, 0.0), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.76}, 6)
+	# 顶盖四角小翘檐
+	for cx in [-1.0, 1.0]:
+		for cz in [-1.0, 1.0]:
+			_box(Vector3(0.075, 0.05, 0.075), Vector3(0.58 + cx * 0.175, 2.03, cz * 0.175), CAPITAL_IRON, lamp, Vector3.ZERO, {"ink": 0.8})
 	_glow_quad(Vector3(0.58, 1.84, 0.0), Color(1.0, 0.62, 0.30), 1.05, lamp)
 	_add_light(Vector3(0.58, 1.86, 0.0), Color(1.0, 0.74, 0.48), energy, range_m, true, 0.0, lamp)
 	if block:
@@ -769,93 +998,103 @@ func _town_lamp(x: float, z: float, yaw: float = 0.0, energy: float = 1.0, range
 ## 中世纪石砌水井：粗石井台 + 石沿 + 两根木柱 + 横梁 + 辘轳木轴 / 摇把 / 麻绳 / 木桶 + 小双坡旧木瓦亭顶 + 井柱小灯笼
 func _town_well(x: float, z: float, r: float = 1.0) -> void:
 	var stone: Color = _tint(_theme["stone"]).lerp(Color(0.38, 0.35, 0.33), 0.65) * 0.78
-	var stone_hi: Color = stone * 1.1
+	var stone_hi: Color = stone * 1.12
 	var well := Node3D.new()
 	_town_seq += 1
 	well.name = "TownWell_%d" % _town_seq
 	well.position = Vector3(x, 0.0, z)
 	_root.add_child(well)
 	prop_count += 1
-	# 井台石圈
-	var ring := MeshInstance3D.new()
-	var rim := CylinderMesh.new()
-	rim.top_radius = r * 1.05
-	rim.bottom_radius = r * 1.14
-	rim.height = 0.72
-	rim.radial_segments = 12
-	rim.rings = 1
-	ring.mesh = rim
-	ring.material_override = _flat_mat(stone, {"ink": 0.86})
-	ring.position = Vector3(0.0, 0.36, 0.0)
-	well.add_child(ring)
-	# 石沿
-	var lip := MeshInstance3D.new()
-	var lpm := CylinderMesh.new()
-	lpm.top_radius = r * 1.08
-	lpm.bottom_radius = r * 1.1
-	lpm.height = 0.14
-	lpm.radial_segments = 12
-	lpm.rings = 1
-	lip.mesh = lpm
-	lip.material_override = _flat_mat(stone_hi, {"ink": 0.82})
-	lip.position = Vector3(0.0, 0.78, 0.0)
-	well.add_child(lip)
-	# 井口暗水
-	var hole := MeshInstance3D.new()
-	var hm := CylinderMesh.new()
-	hm.top_radius = r * 0.68
-	hm.bottom_radius = r * 0.68
-	hm.height = 0.05
-	hm.radial_segments = 12
-	hm.rings = 1
-	hole.mesh = hm
-	hole.material_override = _flat_mat(Color(0.07, 0.11, 0.15), {"ink": 0.4, "glow": 0.08, "glow_color": Color(0.2, 0.34, 0.44)})
-	hole.position = Vector3(0.0, 0.80, 0.0)
-	well.add_child(hole)
-	# 两根木柱 + 横梁
+	# 井台石圈（两层砌石 + 外圈条石 + 压顶石）
+	_cylinder_p(r * 1.05, r * 1.14, 0.72, Vector3(0.0, 0.36, 0.0), stone, well, Vector3.ZERO, {"ink": 0.86}, 14)
+	_cylinder_p(r * 1.16, r * 1.20, 0.18, Vector3(0.0, 0.09, 0.0), stone * 0.78, well, Vector3.ZERO, {"ink": 0.86}, 14)
+	for row in 2:
+		var by: float = 0.22 + 0.30 * float(row)
+		var cnt: int = 9
+		for i in cnt:
+			var a: float = TAU * (float(i) + (0.5 if row == 1 else 0.0)) / float(cnt)
+			if abs(sin(a)) > 0.96:
+				continue
+			var bcol: Color = stone * (1.18 if (i + row) % 2 == 0 else 0.80)
+			var blk: MeshInstance3D = _box(Vector3(r * 0.50, 0.25, 0.13), Vector3(cos(a) * r * 1.07, by, sin(a) * r * 1.07), bcol, well, Vector3.ZERO, {"ink": 0.86})
+			blk.rotation.y = PI * 0.5 - a
+	# 压顶石沿
+	_cylinder_p(r * 1.09, r * 1.12, 0.14, Vector3(0.0, 0.78, 0.0), stone_hi, well, Vector3.ZERO, {"ink": 0.82}, 14)
+	for i in 10:
+		var a2: float = TAU * float(i) / 10.0
+		var cap: MeshInstance3D = _box(Vector3(r * 0.42, 0.11, 0.18), Vector3(cos(a2) * r * 1.09, 0.865, sin(a2) * r * 1.09), stone_hi * (1.08 if i % 2 == 0 else 0.88), well, Vector3.ZERO, {"ink": 0.84})
+		cap.rotation.y = PI * 0.5 - a2
+	# 井口暗水（带一点幽蓝反光）
+	_cylinder_p(r * 0.68, r * 0.68, 0.05, Vector3(0.0, 0.80, 0.0), Color(0.07, 0.11, 0.15), well, Vector3.ZERO, {"ink": 0.4, "glow": 0.08, "glow_color": Color(0.2, 0.34, 0.44)}, 14)
+	# 两根木柱（石柱础 + 斜撑 + 铁箍）+ 横梁 + 脊檩
 	for sx in [-1.0, 1.0]:
-		_box(Vector3(0.15, 2.05, 0.15), Vector3(sx * (r * 0.82), 1.02, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.84})
-	_box(Vector3(r * 2.25, 0.14, 0.14), Vector3(0.0, 2.08, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.84})
-	# 辘轳木轴 + 铁箍 + 摇把
-	var axle := MeshInstance3D.new()
-	var am := CylinderMesh.new()
-	am.top_radius = 0.085
-	am.bottom_radius = 0.085
-	am.height = r * 1.8
-	am.radial_segments = 8
-	am.rings = 1
-	axle.mesh = am
-	axle.material_override = _flat_mat(CAPITAL_WOOD, {"ink": 0.82})
-	axle.position = Vector3(0.0, 1.46, 0.0)
-	axle.rotation.z = PI * 0.5
-	well.add_child(axle)
-	_box(Vector3(0.07, 0.36, 0.07), Vector3(r * 0.82 + 0.14, 1.34, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.82})
-	_box(Vector3(0.26, 0.07, 0.07), Vector3(r * 0.82 + 0.26, 1.18, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.82})
-	# 麻绳 + 木桶
-	_box(Vector3(0.04, 0.62, 0.04), Vector3(0.0, 1.14, 0.0), Color(0.58, 0.50, 0.34), well, Vector3.ZERO, {"ink": 0.78})
-	var bucket := MeshInstance3D.new()
-	var bkm := CylinderMesh.new()
-	bkm.top_radius = 0.14
-	bkm.bottom_radius = 0.11
-	bkm.height = 0.25
-	bkm.radial_segments = 8
-	bkm.rings = 1
-	bucket.mesh = bkm
-	bucket.material_override = _flat_mat(CAPITAL_WOOD, {"ink": 0.82})
-	bucket.position = Vector3(0.0, 0.74, 0.0)
-	well.add_child(bucket)
-	_box(Vector3(0.3, 0.04, 0.3), Vector3(0.0, 0.84, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.78})
-	_box(Vector3(0.3, 0.04, 0.3), Vector3(0.0, 0.64, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.78})
-	# 双坡旧木瓦小亭顶（屋脊沿 X，向 ±Z 斜）
+		_box(Vector3(0.36, 0.22, 0.36), Vector3(sx * (r * 0.82), 0.11, 0.0), stone * 1.1, well, Vector3.ZERO, {"ink": 0.86})
+		_box(Vector3(0.16, 2.0, 0.16), Vector3(sx * (r * 0.82), 1.20, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.86})
+		_box(Vector3(0.21, 0.08, 0.21), Vector3(sx * (r * 0.82), 2.06, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.78})
+		_box(Vector3(0.21, 0.08, 0.21), Vector3(sx * (r * 0.82), 0.36, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.78})
+		# 斜撑（柱顶到横梁）
+		var br: MeshInstance3D = _box(Vector3(0.09, 0.62, 0.09), Vector3(sx * (r * 0.82 - 0.21), 1.86, 0.0), CAPITAL_WOOD, well, Vector3.ZERO, {"ink": 0.84})
+		br.rotation.z = -sx * deg_to_rad(42.0)
+	_box(Vector3(r * 2.36, 0.15, 0.15), Vector3(0.0, 2.10, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.86})
+	_box(Vector3(r * 2.10, 0.10, 0.10), Vector3(0.0, 2.58, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.84})
+	# 辘轳木轴 + 三圈缠绳 + 铁摇轮（轮圈四辐 + 握把）
+	_cylinder_p(0.085, 0.085, r * 1.8, Vector3(0.0, 1.46, 0.0), CAPITAL_WOOD, well, Vector3(0.0, 0.0, PI * 0.5), {"ink": 0.82}, 10)
+	for rx in [-0.16, -0.04, 0.08]:
+		_torus_p(0.075, 0.125, Vector3(rx, 1.46, 0.0), Color(0.58, 0.50, 0.34), well, Vector3(0.0, 0.0, PI * 0.5), {"ink": 0.78})
+	var wx: float = r * 0.82 + 0.17
+	_torus_p(0.27, 0.35, Vector3(wx, 1.46, 0.0), CAPITAL_WOOD_DK, well, Vector3(0.0, 0.0, PI * 0.5), {"ink": 0.82})
+	for si in 4:
+		var sa: float = PI * 0.25 * float(si)
+		_box(Vector3(0.055, 0.56, 0.075), Vector3(wx, 1.46, 0.0), CAPITAL_WOOD, well, Vector3(sa, 0.0, 0.0), {"ink": 0.82})
+	_box(Vector3(0.11, 0.11, 0.24), Vector3(wx + 0.02, 1.46 + 0.32, 0.0), CAPITAL_WOOD, well, Vector3.ZERO, {"ink": 0.82})
+	_box(Vector3(0.22, 0.075, 0.075), Vector3(wx + 0.14, 1.46 + 0.34, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.82})
+	# 麻绳 + 吊着的木桶（桶身木条 + 两道铁箍 + 提梁）
+	_box(Vector3(0.05, 0.42, 0.05), Vector3(0.0, 1.26, 0.0), Color(0.58, 0.50, 0.34), well, Vector3.ZERO, {"ink": 0.78})
+	_cylinder_p(0.155, 0.125, 0.30, Vector3(0.0, 0.98, 0.0), CAPITAL_WOOD, well, Vector3.ZERO, {"ink": 0.84}, 10)
+	_torus_p(0.145, 0.175, Vector3(0.0, 1.085, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.78})
+	_torus_p(0.135, 0.165, Vector3(0.0, 0.885, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.78})
+	_box(Vector3(0.03, 0.13, 0.03), Vector3(-0.13, 1.19, 0.0), CAPITAL_IRON, well, Vector3(0.0, 0.0, 0.32), {"ink": 0.78})
+	_box(Vector3(0.03, 0.13, 0.03), Vector3(0.13, 1.19, 0.0), CAPITAL_IRON, well, Vector3(0.0, 0.0, -0.32), {"ink": 0.78})
+	# 亭顶：山墙木板 + 双坡旧木瓦（叠三层瓦条）+ 檐口封板 + 檩条头 + 屋脊
+	for sx in [-1.0, 1.0]:
+		var gm := MeshInstance3D.new()
+		var pm := PrismMesh.new()
+		pm.left_to_right = 0.5
+		pm.size = Vector3(r * 2.02, r * 0.60, 0.10)
+		gm.mesh = pm
+		gm.material_override = _flat_mat(CAPITAL_WOOD, {"ink": 0.84})
+		gm.position = Vector3(sx * r * 1.16, 2.05 + r * 0.30, 0.0)
+		gm.rotation.y = PI * 0.5
+		well.add_child(gm)
+	var ang: float = deg_to_rad(36.0)
 	for sz in [-1.0, 1.0]:
 		var panel: MeshInstance3D = _box(Vector3(r * 2.5, 0.09, r * 0.92), Vector3(0.0, 2.36, sz * r * 0.28), CAPITAL_SHINGLE, well, Vector3.ZERO, {"ink": 0.84})
-		panel.rotation.x = sz * deg_to_rad(36.0)
-	_box(Vector3(r * 2.56, 0.11, 0.12), Vector3(0.0, 2.64, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.84})
-	# 井柱小灯笼（挂在前柱上）
-	_box(Vector3(0.2, 0.24, 0.2), Vector3(-r * 0.82 - 0.16, 1.56, 0.0), Color(1.0, 0.70, 0.34), well, Vector3.ZERO, {"ink": 0.45, "glow": 1.3, "glow_color": Color(1.0, 0.6, 0.24)})
-	_box(Vector3(0.26, 0.06, 0.26), Vector3(-r * 0.82 - 0.16, 1.70, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.8})
-	_glow_quad(Vector3(-r * 0.82 - 0.16, 1.58, 0.0), Color(1.0, 0.62, 0.30), 0.9, well)
-	_add_light(Vector3(-r * 0.82 - 0.16, 1.6, 0.0), Color(1.0, 0.74, 0.48), 0.6, 5.2, true, 0.0, well)
+		panel.rotation.x = sz * ang
+		# 三层叠瓦条（沿坡面）
+		for ri in 3:
+			var lz: float = (-0.26 + 0.26 * float(ri)) * r
+			var y0: float = 0.06
+			var sy2: float = y0 * cos(ang) - lz * sz * sin(ang)
+			var sz2: float = y0 * sz * sin(ang) + lz * cos(ang)
+			var scol: Color = CAPITAL_SHINGLE.lightened(0.14) if ri % 2 == 0 else CAPITAL_SHINGLE.darkened(0.16)
+			_box(Vector3(r * 2.54, 0.05, r * 0.32), Vector3(0.0, 2.36 + sy2, sz * r * 0.28 + sz2), scol, well, Vector3(sz * ang, 0.0, 0.0), {"ink": 0.84})
+		# 檐口封板 + 檩条头
+		_box(Vector3(r * 2.62, 0.11, 0.12), Vector3(0.0, 2.05, sz * r * 0.65), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.86})
+		for px in [-0.62, -0.31, 0.0, 0.31, 0.62]:
+			_box(Vector3(0.10, 0.11, 0.22), Vector3(px * r, 2.10, sz * r * 0.55), CAPITAL_WOOD, well, Vector3.ZERO, {"ink": 0.84})
+	_box(Vector3(r * 2.68, 0.12, 0.15), Vector3(0.0, 2.66, 0.0), CAPITAL_WOOD_DK, well, Vector3.ZERO, {"ink": 0.86})
+	_sphere_p(Vector3(0.07, 0.08, 0.07), Vector3(0.0, 2.76, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.8}, 8)
+	# 井柱小灯笼（铁笼 + 顶盖 + 挂钩）
+	var lx: float = -r * 0.82 - 0.17
+	_box(Vector3(0.065, 0.11, 0.065), Vector3(-r * 0.82 - 0.08, 1.72, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.78})
+	_box(Vector3(0.2, 0.24, 0.2), Vector3(lx, 1.55, 0.0), Color(1.0, 0.70, 0.34), well, Vector3.ZERO, {"ink": 0.45, "glow": 1.35, "glow_color": Color(1.0, 0.6, 0.24)})
+	for cx in [-1.0, 1.0]:
+		for cz in [-1.0, 1.0]:
+			_box(Vector3(0.032, 0.29, 0.032), Vector3(lx + cx * 0.112, 1.55, cz * 0.112), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.82})
+	_box(Vector3(0.27, 0.05, 0.27), Vector3(lx, 1.71, 0.0), CAPITAL_IRON, well, Vector3.ZERO, {"ink": 0.82})
+	_cylinder_p(0.0, 0.20, 0.14, Vector3(lx, 1.80, 0.0), CAPITAL_IRON, well, Vector3(0.0, PI * 0.25, 0.0), {"ink": 0.82}, 4)
+	_glow_quad(Vector3(lx, 1.57, 0.0), Color(1.0, 0.62, 0.30), 0.9, well)
+	_add_light(Vector3(lx, 1.6, 0.0), Color(1.0, 0.74, 0.48), 0.6, 5.2, true, 0.0, well)
 	_add_obstacle(x, z, r + 0.5)
 
 
@@ -870,90 +1109,179 @@ func _town_booth(x: float, z: float, rot_y: float, w: float = 2.8, d: float = 1.
 	prop_count += 1
 	var wood: Color = CAPITAL_WOOD
 	var wood_dk: Color = CAPITAL_WOOD_DK
-	# 四根原木柱：后高前低，撑起只搭在后半摊的斜布棚，前面柜台露天摆货
+	# 四根带树皮质感的原木柱（石柱础 + 铁箍 + 侧栏 + 斜撑）：后高前低
 	for sx in [-1.0, 1.0]:
-		_box(Vector3(0.13, 2.12, 0.13), Vector3(sx * (w * 0.5 - 0.08), 1.06, -0.08), wood_dk, booth, Vector3.ZERO, {"ink": 0.82})
-		_box(Vector3(0.13, 2.24, 0.13), Vector3(sx * (w * 0.5 - 0.08), 1.12, -d * 0.5 + 0.06), wood_dk, booth, Vector3.ZERO, {"ink": 0.82})
-	# 前檐横梁（布棚前缘 + 挂招牌）
-	_box(Vector3(w * 0.96, 0.1, 0.1), Vector3(0.0, 2.11, -0.06), wood_dk, booth, Vector3.ZERO, {"ink": 0.82})
-	# 柜台：木板台面 + 前挡板 + 支腿
+		var fz: float = -0.08
+		var bz2: float = -d * 0.5 + 0.06
+		_box(Vector3(0.28, 0.14, 0.28), Vector3(sx * (w * 0.5 - 0.08), 0.07, fz), Color(0.40, 0.38, 0.37), booth, Vector3.ZERO, {"ink": 0.84})
+		_box(Vector3(0.28, 0.14, 0.28), Vector3(sx * (w * 0.5 - 0.08), 0.07, bz2), Color(0.40, 0.38, 0.37), booth, Vector3.ZERO, {"ink": 0.84})
+		_cylinder_p(0.068, 0.082, 2.12, Vector3(sx * (w * 0.5 - 0.08), 1.06, fz), wood_dk, booth, Vector3.ZERO, {"ink": 0.84}, 8)
+		_cylinder_p(0.068, 0.082, 2.24, Vector3(sx * (w * 0.5 - 0.08), 1.12, bz2), wood_dk, booth, Vector3.ZERO, {"ink": 0.84}, 8)
+		_box(Vector3(0.17, 0.06, 0.17), Vector3(sx * (w * 0.5 - 0.08), 2.10, fz), CAPITAL_IRON, booth, Vector3.ZERO, {"ink": 0.78})
+		_box(Vector3(0.17, 0.06, 0.17), Vector3(sx * (w * 0.5 - 0.08), 0.55, fz), CAPITAL_IRON, booth, Vector3.ZERO, {"ink": 0.78})
+		# 侧栏横木 + 侧斜撑
+		_box(Vector3(0.07, 0.08, d * 0.72), Vector3(sx * (w * 0.5 - 0.08), 0.62, (fz + bz2) * 0.5), wood, booth, Vector3.ZERO, {"ink": 0.84})
+		var sb: MeshInstance3D = _box(Vector3(0.06, 0.74, 0.06), Vector3(sx * (w * 0.5 - 0.08), 1.36, bz2 + 0.16), wood, booth, Vector3.ZERO, {"ink": 0.84})
+		sb.rotation.x = deg_to_rad(-38.0)
+		# 前檐撑杆：从柱顶托住布棚前沿
+		var strut: MeshInstance3D = _box(Vector3(0.06, 0.68, 0.06), Vector3(sx * (w * 0.5 - 0.08), 2.20, -0.30), wood, booth, Vector3.ZERO, {"ink": 0.84})
+		strut.rotation.x = deg_to_rad(38.0)
+	# 前檐横梁 + 后梁
+	_box(Vector3(w * 1.02, 0.11, 0.11), Vector3(0.0, 2.11, -0.06), wood_dk, booth, Vector3.ZERO, {"ink": 0.84})
+	_box(Vector3(w * 0.98, 0.09, 0.09), Vector3(0.0, 2.22, -d * 0.5 + 0.06), wood_dk, booth, Vector3.ZERO, {"ink": 0.84})
+	# 柜台：竖木板拼成的前挡板（7 块，深浅错落）+ 上下横档 + 斜撑 + 板台面 + 前鼻线
 	_box(Vector3(w * 0.9, 0.1, d * 0.56), Vector3(0.0, 0.88, d * 0.10), wood, booth, Vector3.ZERO, {"ink": 0.84})
-	_box(Vector3(w * 0.86, 0.5, 0.07), Vector3(0.0, 0.56, d * 0.36), wood_dk, booth, Vector3.ZERO, {"ink": 0.84})
+	var planks: int = 7
+	var pw: float = (w * 0.86) / float(planks)
+	for pi in planks:
+		var px: float = -w * 0.43 + (float(pi) + 0.5) * pw
+		var pcol: Color = wood_dk.lightened(0.08) if pi % 2 == 0 else wood_dk.darkened(0.06)
+		_box(Vector3(pw - 0.018, 0.5, 0.055), Vector3(px, 0.56, d * 0.36 + 0.012 * float(pi % 2)), pcol, booth, Vector3.ZERO, {"ink": 0.84})
+	_box(Vector3(w * 0.9, 0.075, 0.08), Vector3(0.0, 0.80, d * 0.385), wood, booth, Vector3.ZERO, {"ink": 0.84})
+	_box(Vector3(w * 0.9, 0.075, 0.08), Vector3(0.0, 0.32, d * 0.385), wood, booth, Vector3.ZERO, {"ink": 0.84})
+	for sx in [-1.0, 1.0]:
+		var cb: MeshInstance3D = _box(Vector3(0.07, 0.62, 0.06), Vector3(sx * w * 0.22, 0.56, d * 0.375), wood, booth, Vector3.ZERO, {"ink": 0.84})
+		cb.rotation.z = sx * deg_to_rad(34.0)
+	_box(Vector3(w * 0.93, 0.075, 0.08), Vector3(0.0, 0.908, d * 0.385), CAPITAL_WOOD_DK, booth, Vector3.ZERO, {"ink": 0.84})
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
-			_box(Vector3(0.08, 0.82, 0.08), Vector3(sx * w * 0.4, 0.41, d * 0.10 + sz * d * 0.2), wood_dk, booth, Vector3.ZERO, {"ink": 0.82})
-	# 亚麻桌布（搭在台面上，前面垂下一截）
-	_box(Vector3(w * 0.52, 0.03, d * 0.54), Vector3(-w * 0.12, 0.945, d * 0.10), trim_col, booth, Vector3.ZERO, {"ink": 0.78})
-	_box(Vector3(w * 0.52, 0.34, 0.035), Vector3(-w * 0.12, 0.76, d * 0.385), trim_col, booth, Vector3.ZERO, {"ink": 0.78})
-	# 倾斜亚麻布棚：只搭在后半摊头顶（整块亚麻布 + 3 块深色补丁，无亮色条纹），前面柜台和货品露出来
+			_box(Vector3(0.09, 0.82, 0.09), Vector3(sx * w * 0.4, 0.41, d * 0.10 + sz * d * 0.2), wood_dk, booth, Vector3.ZERO, {"ink": 0.82})
+			# 柜台脚端小横撑
+			_box(Vector3(0.07, 0.07, d * 0.4), Vector3(sx * w * 0.4, 0.16, d * 0.10), wood_dk, booth, Vector3.ZERO, {"ink": 0.82})
+	# 亚麻桌布（台面 + 前垂三段带褶 + 暗金流苏边 + 侧垂）
+	_box(Vector3(w * 0.54, 0.035, d * 0.54), Vector3(-w * 0.11, 0.95, d * 0.10), trim_col, booth, Vector3.ZERO, {"ink": 0.78})
+	for ti in 3:
+		var tw2: float = w * 0.54 / 3.0
+		var tx: float = -w * 0.11 - w * 0.27 + (float(ti) + 0.5) * tw2
+		var th2: float = 0.34 - 0.035 * float(ti % 2)
+		_box(Vector3(tw2 - 0.03, th2, 0.03), Vector3(tx, 0.945 - th2 * 0.5, d * 0.385 + 0.02 + 0.012 * float(ti % 2)), trim_col * (1.08 if ti % 2 == 0 else 0.86), booth, Vector3.ZERO, {"ink": 0.78})
+	_box(Vector3(w * 0.53, 0.035, 0.035), Vector3(-w * 0.11, 0.615, d * 0.405), _theme["gold"] * 0.72, booth, Vector3.ZERO, {"ink": 0.76})
+	# 倾斜亚麻布棚：整块亚麻布 + 补丁 + 前沿木卷杆 + 补丁缝线 + 5 段破边垂布（长短不一）
 	var canopy_d: float = d * 0.52 + 0.18
 	var roof_pivot := Node3D.new()
 	roof_pivot.position = Vector3(0.0, 2.27, -d * 0.30)
 	roof_pivot.rotation.x = deg_to_rad(16.0)
 	booth.add_child(roof_pivot)
-	_box(Vector3(w + 0.22, 0.06, canopy_d), Vector3(0.0, 0.0, 0.0), cloth_col, roof_pivot, Vector3.ZERO, {"ink": 0.78})
-	_box(Vector3(0.5, 0.07, 0.28), Vector3(-w * 0.28, 0.005, -0.08), cloth_col.darkened(0.2), roof_pivot, Vector3.ZERO, {"ink": 0.78})
-	_box(Vector3(0.3, 0.07, 0.32), Vector3(w * 0.31, 0.005, 0.10), trim_col.darkened(0.12), roof_pivot, Vector3.ZERO, {"ink": 0.78})
-	_box(Vector3(0.36, 0.07, 0.24), Vector3(w * 0.06, 0.005, -0.16), CAPITAL_OCHRE.darkened(0.15), roof_pivot, Vector3.ZERO, {"ink": 0.78})
-	# 棚沿破边垂布（挂在布棚前沿，3 段长短不一）
-	for i in 3:
-		var vw: float = (w - 0.16) / 3.0
-		var vx: float = -w * 0.5 + 0.08 + (float(i) + 0.5) * (w - 0.16) / 3.0
-		var vh: float = 0.2 + 0.05 * float(i % 2)
-		_box(Vector3(vw, vh, 0.045), Vector3(vx, 2.08 - vh * 0.5, -d * 0.30 + canopy_d * 0.5 * 0.96 + 0.035), cloth_col.darkened(0.08), booth, Vector3.ZERO, {"ink": 0.76})
-	# 柜台货品：面包 / 苹果 / 麻袋 / 陶罐 / 卷心菜
-	for i in 3:
-		_box(Vector3(0.32, 0.15, 0.19), Vector3(-w * 0.33 + float(i) * 0.34, 1.0, d * 0.15), Color(0.68, 0.46, 0.24), booth, Vector3.ZERO, {"ink": 0.74})
-	for i in 4:
-		var acol: Color = Color(0.72, 0.2, 0.16) if i != 1 else Color(0.78, 0.6, 0.22)
-		_box(Vector3(0.12, 0.12, 0.12), Vector3(w * 0.06 + float(i % 2) * 0.15, 0.99 + float(int(i / 2.0)) * 0.02, d * 0.12 + float(int(i / 2.0)) * 0.15), acol, booth, Vector3.ZERO, {"ink": 0.72})
-	# 麻袋（叠在后侧）+ 陶罐
-	_box(Vector3(0.36, 0.42, 0.3), Vector3(w * 0.33, 1.13, -d * 0.28), CAPITAL_LINEN.darkened(0.12), booth, Vector3.ZERO, {"ink": 0.78})
-	_box(Vector3(0.3, 0.32, 0.26), Vector3(w * 0.33 - 0.06, 1.5, -d * 0.28), CAPITAL_LINEN.darkened(0.2), booth, Vector3.ZERO, {"ink": 0.78})
-	var jug := MeshInstance3D.new()
-	var jm := CylinderMesh.new()
-	jm.top_radius = 0.05
-	jm.bottom_radius = 0.1
-	jm.height = 0.24
-	jm.radial_segments = 8
-	jm.rings = 1
-	jug.mesh = jm
-	jug.material_override = _flat_mat(Color(0.48, 0.28, 0.17), {"ink": 0.78})
-	jug.position = Vector3(-w * 0.36, 1.06, -d * 0.22)
-	booth.add_child(jug)
-	# 悬挂木招牌（两截铁链 + 厚木板 + 图案：面包 / 水果 / 武器 / 杂货），挂在前檐横梁下
-	_box(Vector3(0.045, 0.2, 0.045), Vector3(-0.18, 2.02, 0.0), CAPITAL_IRON, booth, Vector3.ZERO, {"ink": 0.78})
-	_box(Vector3(0.045, 0.2, 0.045), Vector3(0.18, 2.02, 0.0), CAPITAL_IRON, booth, Vector3.ZERO, {"ink": 0.78})
+	_box(Vector3(w + 0.24, 0.06, canopy_d), Vector3(0.0, 0.0, 0.0), cloth_col, roof_pivot, Vector3.ZERO, {"ink": 0.78})
+	_cylinder_p(0.05, 0.05, w + 0.34, Vector3(0.0, -0.025, canopy_d * 0.5), wood_dk, roof_pivot, Vector3(0.0, 0.0, PI * 0.5), {"ink": 0.84}, 8)
+	_box(Vector3(0.52, 0.075, 0.28), Vector3(-w * 0.28, 0.008, -0.08), cloth_col.darkened(0.2), roof_pivot, Vector3.ZERO, {"ink": 0.78})
+	_box(Vector3(0.3, 0.075, 0.32), Vector3(w * 0.31, 0.008, 0.10), trim_col.darkened(0.12), roof_pivot, Vector3.ZERO, {"ink": 0.78})
+	_box(Vector3(0.36, 0.075, 0.24), Vector3(w * 0.06, 0.008, -0.16), CAPITAL_OCHRE.darkened(0.15), roof_pivot, Vector3.ZERO, {"ink": 0.78})
+	# 补丁缝线（暗色细边）
+	_box(Vector3(0.56, 0.03, 0.035), Vector3(-w * 0.28, 0.05, 0.06), cloth_col.darkened(0.32), roof_pivot, Vector3.ZERO, {"ink": 0.74})
+	_box(Vector3(0.34, 0.03, 0.035), Vector3(w * 0.31, 0.05, 0.26), cloth_col.darkened(0.28), roof_pivot, Vector3.ZERO, {"ink": 0.74})
+	for i in 5:
+		var vw: float = (w + 0.16) / 5.0
+		var vx: float = -w * 0.5 - 0.08 + (float(i) + 0.5) * vw
+		var vh: float = 0.18 + 0.06 * float((i * 2) % 3) / 2.0
+		_box(Vector3(vw - 0.025, vh, 0.045), Vector3(vx, 2.115 - vh * 0.5, -d * 0.30 + canopy_d * 0.5 * 0.96 + 0.02), cloth_col * (1.04 if i % 2 == 0 else 0.86), booth, Vector3.ZERO, {"ink": 0.76})
+	# 柜台货品 —— 面包：三个椭圆烤面包（划口）+ 木托盘
+	if kind == "bread":
+		_box(Vector3(w * 0.50, 0.045, d * 0.30), Vector3(-w * 0.16, 0.995, d * 0.14), wood, booth, Vector3.ZERO, {"ink": 0.82})
+		for i in 3:
+			var bx: float = -w * 0.30 + float(i) * 0.34
+			var bcol: Color = Color(0.72, 0.49, 0.25) if i != 1 else Color(0.80, 0.60, 0.32)
+			_sphere_p(Vector3(0.17, 0.085, 0.115), Vector3(bx, 1.065, d * 0.14 + 0.02 * float(i % 2)), bcol, booth, Vector3(0.0, 0.25 * float(i - 1), 0.0), {"ink": 0.76}, 10)
+			for si in 2:
+				var sc: MeshInstance3D = _box(Vector3(0.025, 0.03, 0.13), Vector3(bx - 0.04 + float(si) * 0.08, 1.135, d * 0.14), Color(0.52, 0.34, 0.17), booth, Vector3(0.0, 0.25 * float(i - 1), 0.0), {"ink": 0.7})
+				sc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 水果：木条箱 + 六个圆苹果（红 / 青 / 黄）
+	else:
+		var cx0: float = w * 0.12
+		var cz0: float = d * 0.12
+		_box(Vector3(0.62, 0.045, 0.42), Vector3(cx0, 0.975, cz0), wood, booth, Vector3.ZERO, {"ink": 0.82})
+		for sx in [-1.0, 1.0]:
+			_box(Vector3(0.62, 0.055, 0.05), Vector3(cx0, 1.065, cz0 + sx * 0.195), wood_dk, booth, Vector3.ZERO, {"ink": 0.82})
+			_box(Vector3(0.62, 0.055, 0.05), Vector3(cx0, 1.005, cz0 + sx * 0.195), wood_dk, booth, Vector3.ZERO, {"ink": 0.82})
+			_box(Vector3(0.05, 0.11, 0.42), Vector3(cx0 + sx * 0.285, 1.03, cz0), wood_dk, booth, Vector3.ZERO, {"ink": 0.82})
+		var apple_cols: Array = [Color(0.74, 0.18, 0.15), Color(0.78, 0.60, 0.20), Color(0.42, 0.60, 0.24), Color(0.72, 0.15, 0.13), Color(0.80, 0.42, 0.18), Color(0.76, 0.22, 0.16)]
+		for ai in 6:
+			var acol: Color = apple_cols[ai]
+			var ax: float = cx0 + (-0.19 + 0.19 * float(ai % 3)) + 0.02 * float(ai / 3)
+			var az: float = cz0 + (-0.09 + 0.18 * float(ai / 3))
+			var ay: float = 1.065 + (0.01 if ai >= 3 else 0.0)
+			_sphere_p(Vector3(0.075, 0.072, 0.075), Vector3(ax, ay, az), acol, booth, Vector3.ZERO, {"ink": 0.74}, 8)
+			_box(Vector3(0.012, 0.045, 0.012), Vector3(ax, ay + 0.078, az), Color(0.26, 0.18, 0.10), booth, Vector3.ZERO, {"ink": 0.7})
+	# 麻袋（束口圆鼓麻袋，叠两个）+ 陶罐（细颈 + 口沿 + 把手）+ 干酪轮
+	var sy0: float = 1.16
+	_sphere_p(Vector3(0.21, 0.25, 0.18), Vector3(w * 0.33, sy0, -d * 0.27), CAPITAL_LINEN.darkened(0.14), booth, Vector3.ZERO, {"ink": 0.78}, 10)
+	_cylinder_p(0.035, 0.085, 0.12, Vector3(w * 0.33, sy0 + 0.26, -d * 0.27), CAPITAL_LINEN.darkened(0.2), booth, Vector3.ZERO, {"ink": 0.78}, 8)
+	_torus_p(0.06, 0.085, Vector3(w * 0.33, sy0 + 0.22, -d * 0.27), Color(0.42, 0.34, 0.22), booth, Vector3.ZERO, {"ink": 0.78})
+	_sphere_p(Vector3(0.17, 0.19, 0.15), Vector3(w * 0.33 - 0.06, sy0 + 0.46, -d * 0.28), CAPITAL_LINEN.darkened(0.22), booth, Vector3.ZERO, {"ink": 0.78}, 10)
+	_cylinder_p(0.03, 0.07, 0.09, Vector3(w * 0.33 - 0.06, sy0 + 0.66, -d * 0.28), CAPITAL_LINEN.darkened(0.26), booth, Vector3.ZERO, {"ink": 0.78}, 8)
+	_cylinder_p(0.095, 0.105, 0.24, Vector3(-w * 0.36, 1.08, -d * 0.24), Color(0.48, 0.28, 0.17), booth, Vector3.ZERO, {"ink": 0.78}, 10)
+	_cylinder_p(0.045, 0.06, 0.08, Vector3(-w * 0.36, 1.24, -d * 0.24), Color(0.44, 0.25, 0.15), booth, Vector3.ZERO, {"ink": 0.78}, 8)
+	_torus_p(0.045, 0.075, Vector3(-w * 0.36, 1.28, -d * 0.24), Color(0.44, 0.25, 0.15), booth, Vector3.ZERO, {"ink": 0.78}, Vector3(1, 1, 0.7))
+	_torus_p(0.075, 0.115, Vector3(-w * 0.36 + 0.115, 1.14, -d * 0.24), Color(0.44, 0.25, 0.15), booth, Vector3(0.0, 0.0, PI * 0.5), {"ink": 0.78}, Vector3(0.7, 1.0, 1.0))
+	_cylinder_p(0.125, 0.13, 0.085, Vector3(-w * 0.12, 1.00, d * 0.03), Color(0.82, 0.72, 0.44), booth, Vector3.ZERO, {"ink": 0.76}, 12)
+	# 后架（布棚下挂/架一层木板，摆陶罐和布卷）
+	_box(Vector3(w * 0.72, 0.055, 0.24), Vector3(0.0, 1.42, -d * 0.40), wood, booth, Vector3.ZERO, {"ink": 0.82})
+	for jx in [-0.22, 0.04]:
+		_cylinder_p(0.055, 0.065, 0.19, Vector3(jx * w * 0.5, 1.54, -d * 0.40), Color(0.46, 0.32, 0.20), booth, Vector3.ZERO, {"ink": 0.78}, 8)
+	_box(Vector3(0.34, 0.11, 0.16), Vector3(w * 0.20, 1.51, -d * 0.40), trim_col, booth, Vector3.ZERO, {"ink": 0.78})
+	_box(Vector3(0.32, 0.10, 0.15), Vector3(w * 0.20, 1.61, -d * 0.40), cloth_col, booth, Vector3.ZERO, {"ink": 0.78})
+	# 悬挂木招牌（两截铁链 + 木框厚板 + 四角铆钉 + 图案：面包 / 水果 / 武器 / 杂货）
+	for hx in [-0.18, 0.18]:
+		_torus_p(0.026, 0.05, Vector3(hx, 2.04, 0.0), CAPITAL_IRON, booth, Vector3(0.0, PI * 0.5, 0.0), {"ink": 0.78}, Vector3(0.9, 1.2, 0.9))
+		_box(Vector3(0.04, 0.12, 0.04), Vector3(hx, 1.93, 0.0), CAPITAL_IRON, booth, Vector3.ZERO, {"ink": 0.78})
 	_box(Vector3(0.56, 0.4, 0.07), Vector3(0.0, 1.75, 0.0), wood_dk, booth, Vector3.ZERO, {"ink": 0.84})
-	_box(Vector3(0.6, 0.05, 0.09), Vector3(0.0, 1.97, 0.0), CAPITAL_WOOD, booth, Vector3.ZERO, {"ink": 0.82})
-	_box(Vector3(0.6, 0.05, 0.09), Vector3(0.0, 1.53, 0.0), CAPITAL_WOOD, booth, Vector3.ZERO, {"ink": 0.82})
+	_box(Vector3(0.61, 0.055, 0.09), Vector3(0.0, 1.975, 0.0), CAPITAL_WOOD, booth, Vector3.ZERO, {"ink": 0.82})
+	_box(Vector3(0.61, 0.055, 0.09), Vector3(0.0, 1.525, 0.0), CAPITAL_WOOD, booth, Vector3.ZERO, {"ink": 0.82})
+	for rx in [-0.255, 0.255]:
+		_box(Vector3(0.05, 0.42, 0.085), Vector3(rx, 1.75, 0.0), CAPITAL_WOOD, booth, Vector3.ZERO, {"ink": 0.82})
+		for ry2 in [-0.17, 0.17]:
+			_sphere_p(Vector3(0.022, 0.022, 0.02), Vector3(rx, 1.75 + ry2, 0.045), CAPITAL_IRON, booth, Vector3.ZERO, {"ink": 0.74}, 6)
 	match kind:
 		"bread":
-			_box(Vector3(0.3, 0.14, 0.05), Vector3(0.0, 1.75, 0.048), Color(0.78, 0.58, 0.32), booth, Vector3.ZERO, {"ink": 0.7})
+			_sphere_p(Vector3(0.15, 0.075, 0.03), Vector3(0.0, 1.74, 0.058), Color(0.78, 0.58, 0.32), booth, Vector3.ZERO, {"ink": 0.7}, 10)
+			_sphere_p(Vector3(0.12, 0.06, 0.03), Vector3(0.0, 1.85, 0.058), Color(0.82, 0.64, 0.38), booth, Vector3.ZERO, {"ink": 0.7}, 10)
 		"fruit":
+			var fcols: Array = [Color(0.74, 0.2, 0.16), Color(0.82, 0.64, 0.22), Color(0.42, 0.58, 0.24)]
 			for i in 3:
 				var fx: float = [-0.15, 0.0, 0.15][i]
-				var fc: Color = Color(0.74, 0.2, 0.16) if i != 1 else Color(0.82, 0.64, 0.22)
-				_box(Vector3(0.12, 0.12, 0.05), Vector3(fx, 1.76 + (0.05 if i == 1 else 0.0), 0.048), fc, booth, Vector3.ZERO, {"ink": 0.7})
+				_sphere_p(Vector3(0.065, 0.065, 0.03), Vector3(fx, 1.75 + (0.04 if i == 1 else 0.0), 0.058), fcols[i], booth, Vector3.ZERO, {"ink": 0.7}, 8)
 		"arms":
-			_box(Vector3(0.06, 0.26, 0.05), Vector3(0.0, 1.79, 0.048), Color(0.62, 0.63, 0.66), booth, Vector3.ZERO, {"ink": 0.66})
-			_box(Vector3(0.2, 0.055, 0.05), Vector3(0.0, 1.69, 0.048), _theme["gold"] * 0.7, booth, Vector3.ZERO, {"ink": 0.66})
+			_box(Vector3(0.055, 0.27, 0.045), Vector3(0.0, 1.80, 0.058), Color(0.64, 0.65, 0.68), booth, Vector3.ZERO, {"ink": 0.66})
+			_box(Vector3(0.21, 0.05, 0.045), Vector3(0.0, 1.70, 0.058), _theme["gold"] * 0.7, booth, Vector3.ZERO, {"ink": 0.66})
+			_box(Vector3(0.05, 0.12, 0.045), Vector3(0.0, 1.62, 0.058), Color(0.4, 0.25, 0.14), booth, Vector3.ZERO, {"ink": 0.66})
 		_:
-			_box(Vector3(0.16, 0.2, 0.05), Vector3(-0.08, 1.73, 0.048), Color(0.5, 0.3, 0.18), booth, Vector3.ZERO, {"ink": 0.72})
-			_box(Vector3(0.1, 0.12, 0.05), Vector3(0.14, 1.75, 0.048), Color(0.58, 0.5, 0.34), booth, Vector3.ZERO, {"ink": 0.7})
+			_box(Vector3(0.17, 0.2, 0.05), Vector3(-0.09, 1.72, 0.058), Color(0.5, 0.3, 0.18), booth, Vector3.ZERO, {"ink": 0.72})
+			_cylinder_p(0.055, 0.06, 0.16, Vector3(0.14, 1.73, 0.06), Color(0.60, 0.52, 0.36), booth, Vector3.ZERO, {"ink": 0.7}, 8)
 	_add_obstacle(x, z, maxf(w, d) * 0.55)
 	return booth
 
 
-## 中世纪节庆彩旗：横跨街道的麻绳 + 褪色呢布（靛蓝 / 赭黄 / 酒红 / 原色亚麻）菱形小旗
+## 中世纪节庆彩旗：下垂的麻绳 + 三角褪色呢布小旗（靛蓝 / 赭黄 / 酒红 / 原色亚麻）
 func _town_bunting(z: float, y: float = 4.05, width: float = 7.4, accent: Color = CAPITAL_INDIGO) -> void:
-	_box(Vector3(width, 0.05, 0.05), Vector3(0.0, y, z), Color(0.32, 0.26, 0.18), null, Vector3.ZERO, {"ink": 0.74, "no_shadow": true})
+	var rope_col: Color = Color(0.32, 0.26, 0.18)
+	var sag: float = 0.24
+	var segs: int = 8
+	var prev := Vector3(-width * 0.5, y, z)
+	for si in segs:
+		var t1: float = float(si + 1) / float(segs)
+		var nx: float = -width * 0.5 + width * t1
+		var ny: float = y - sag * (1.0 - pow(2.0 * t1 - 1.0, 2.0))
+		var cur := Vector3(nx, ny, z)
+		var mid: Vector3 = (prev + cur) * 0.5
+		var dvec: Vector3 = cur - prev
+		var seg_len: float = dvec.length()
+		var rope: MeshInstance3D = _box(Vector3(seg_len + 0.03, 0.05, 0.05), mid, rope_col, null, Vector3.ZERO, {"ink": 0.74, "no_shadow": true})
+		rope.rotation.z = atan2(dvec.y, dvec.x)
+		prev = cur
+	# 两端挂点木桩 + 铁环
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(0.09, 0.26, 0.09), Vector3(sx * width * 0.5, y + 0.06, z), CAPITAL_IRON, null, Vector3.ZERO, {"ink": 0.78, "no_shadow": true})
+	# 三角旗：沿绳弧排布，略微歪斜、长短交错
 	var cols: Array = [accent, CAPITAL_OCHRE, CAPITAL_WINE, CAPITAL_LINEN]
-	for i in 9:
-		var px: float = -width * 0.42 + float(i) * (width * 0.84 / 8.0)
+	var count: int = maxi(9, int(width / 0.78))
+	for i in count:
+		var t: float = float(i + 1) / float(count + 1)
+		var px: float = -width * 0.5 + width * t
+		var py: float = y - sag * (1.0 - pow(2.0 * t - 1.0, 2.0)) - 0.015
 		var c: Color = cols[i % 4]
-		var flag: MeshInstance3D = _box(Vector3(0.3, 0.3, 0.05), Vector3(px, y - 0.2, z), c, null, Vector3.ZERO, {"ink": 0.74, "no_shadow": true})
-		flag.rotation.z = PI * 0.25
+		var fh: float = 0.36 + 0.05 * float((i * 3) % 3) / 2.0
+		var flag: MeshInstance3D = _tri_pennant(0.36, fh, c, Vector3(px, py, z + 0.03), null, 0.0, {"ink": 0.74, "no_shadow": true})
+		flag.rotation.z = 0.06 * sin(float(i) * 2.1)
 
 
 ## 王国大层·回廊：王都石板大街——两侧两排半木构民宅（茅草 / 旧木瓦 / 旧石板 / 旧陶瓦屋顶，亮窗）、第二排远景屋顶、角楼、8 盏木柱挂灯、三串褪色布彩旗
@@ -980,9 +1308,9 @@ func _build_capital_street() -> void:
 			var lyaw: float = 0.0 if side < 0.0 else PI
 			_town_lamp(side * 2.95, float(lz), lyaw, 0.92, 5.6)
 	# 横跨街道的褪色布彩旗
-	_town_bunting(-6.6, 4.1, 7.4)
-	_town_bunting(0.0, 4.1, 7.4)
-	_town_bunting(6.6, 4.1, 7.4)
+	_town_bunting(-6.6, 4.25, 13.0)
+	_town_bunting(0.0, 4.25, 13.0)
+	_town_bunting(6.6, 4.25, 13.0)
 
 
 ## 王国大层·战斗房：王都集市广场——北墙前一排王都民宅（土墙 + 茅草/陶瓦/石板/木瓦顶错开）、石砌水井（北门开着时让出门洞）、木柱挂灯、前景面包摊 / 果子摊
