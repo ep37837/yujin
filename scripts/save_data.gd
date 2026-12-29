@@ -163,11 +163,14 @@ static func hub_unlocked() -> int:
 
 
 ## 击败第 layer 大层的大 BOSS：记录进度并解锁下一局外层
-static func record_big_boss_clear(layer: int) -> void:
+## 返回值：是否是「首次」击败这个（或更深）大层 —— main.gd 用来发首通金币奖励（F 部分）
+static func record_big_boss_clear(layer: int) -> bool:
 	var l: int = clampi(layer, 1, 5)
-	if l > cleared_layers:
+	var first: bool = l > cleared_layers
+	if first:
 		cleared_layers = l
 	save_game()
+	return first
 
 
 ## 一局结束（死亡 / 通关 / 中途返回营地）：本局剩余金币存入营地，更新统计

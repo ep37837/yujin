@@ -54,9 +54,9 @@
   - 清空的房间里走到门边（1.25 米内）就切到相邻房间，玩家出现在新房间对面门的内侧。
 - **小地图**（右上角，`scripts/minimap.gd` 自绘）：以当前房间为中心；**已去过的房间**亮色显示（已清空偏蓝、未清空偏暗红），**与已去过房间相邻的未探索房间**显示为灰色轮廓，当前房间金色粗边框；标记：`S` 起点、`B` BOSS 房（红）、`$` 商店（金）、`T` 宝箱（青）。
 - **房间类型与奖励**：
-  - 战斗房：随机岩石 + 本主题敌人池（数量随大层增加），每杀一只掉金币。
+  - 战斗房：随机岩石 + 本主题敌人池（数量随大层增加），每杀一只掉金币；**首次清空**额外给清房奖励（F 部分，见金币经济）。
   - 宝箱房：中央「余烬结晶」，走近拾取 +15 金币。
-  - 商店房：三件商品——治疗药水（12 金，回 30 血）、锋利剑刃（18 金，攻击 +3）、强健体魄（15 金，最大生命 +25），走近且金币足够自动购买，金币不足会提示。
+  - 商店房：三件商品——治疗药水（12 金，回 30 血）、锋利剑刃（18 金，攻击 +3）、强健体魄（15 金，最大生命 +25），走近且金币足够自动购买，金币不足会提示（价格表在 `economy.gd :: SHOP_OFFERS`）。
   - BOSS 房：第 1、2 小层是小 BOSS（精英：血量 ×2.6、体型更大、名字挂在头顶），第 3 小层是大 BOSS（血量 ×2.4、体型更大）；击败后弹出三选一海克斯，选完进入下一小层；第 15 层大 BOSS 被击败并选完海克斯后进入 **通关结算**。
 - **BOSS 房流程**：`floor_num` 为全局层号 1~15，`WorldData.theme_of(floor_num)` 取主题，`WorldData.subfloor_of(floor_num)` 取小层；`_on_reward_chosen()` 里 `floor_num += 1 → _build_floor()`。
 
@@ -122,6 +122,30 @@
 | 暂停菜单 |
 |---|
 | ![暂停](docs/screenshots/pause.png) |
+
+### 金币经济（F 部分）
+
+金币是把「局内」和「局外」串起来的一条线：**局内赚 → 局内商店花一部分 → 剩下的本局结束时存进营地 → 营地找 NPC 成长、买武器**。所有数值集中在 `scripts/economy.gd`，调平衡只改这一个文件。
+
+| 环节 | 规则 | 数值（第 1~5 大层 / 对应层） |
+|---|---|---|
+| 击杀普通敌人 | `Economy.kill_coins()` | 2 / 3 / 4 / 5 / 6 |
+| 击杀小 BOSS | 同上 | 8 |
+| 击杀大 BOSS | 同上 | 15 |
+| 首次清空战斗房 | `Economy.room_clear_bonus()`，BOSS 房不算 | 3 / 4 / 5 / 6 / 7 |
+| 宝箱房余烬结晶 | `Economy.TREASURE_COINS` | 15 |
+| 大层首通奖励 | `Economy.first_clear_bonus()`，**每个大层只发一次**（靠 `SaveData.record_big_boss_clear()` 的返回值判断） | 30 / 60 / 90 / 120 / 150 |
+| 通关奖励 | `Economy.VICTORY_BONUS`，打穿第 15 层时发，**不乘倍率** | 150 |
+| 局内商店花费 | `Economy.SHOP_OFFERS`：治疗药水 / 锋利剑刃 / 强健体魄 | 12（回 30 血）/ 18（攻 +3）/ 15（最大生命 +25） |
+| 结算存入营地 | 死亡 / 通关 / 暂停里点「返回营地」：**剩余金币全额**存进 `SaveData.gold` | —— |
+| 局外花费 | NPC 成长（见 E 部分表格）+ 商人双刀 80 金 | 20~120 / 80 |
+
+- **唯一入口**：局内所有进账都走 `main.gd :: _add_coins(amount, source, use_mult)`：按来源记到 `coin_sources`（`kill / clear / treasure / first_clear / victory`）→ 乘 `player.coin_mult`（海克斯「财富猎手」+50%，除通关奖励外都乘）→ 刷新 HUD 金币。商店购买走 `_try_buy()`，扣钱同时累加 `coins_spent`。
+- **金币明细**：死亡 / 通关结算面板多了一行「金币明细」，例如 `金币明细：击杀 34 · 清房 3 · 宝箱 15 · 首通 30 · 通关奖励 150 · 商店花费 45 ｜ 结余 187`，一眼看清这局的钱从哪来、花到哪去。
+- **首通与解锁**：`SaveData.record_big_boss_clear(layer)` 现在返回「是否首次通关」——首次才发首通奖励并解锁下一层营地；重复刷已通关的大层只有大 BOSS 本身的 15 金币，不会重复发奖。
+- 清空战斗房时屏幕中央会飘字「清房奖励 +N 金币」，房间提示同步写明。
+
+![通关结算（含金币明细）](docs/screenshots/victory.png)
 
 ### 海克斯（D 部分）
 
@@ -230,11 +254,13 @@
 │   ├── hub_data.gd        # 局外配置表：5 层初始位置、6 名 NPC 的位置/造型/成长线/价格、各层武器祭坛
 │   ├── hub_hud.gd         # 局外界面：顶部层名/金币/已打通层数/武器、底部交互提示、底部对话框
 │   ├── hub.gd             # 局外场景：搭建舞台、按层生成交互点、WASD 移动与 E 就近交互、传送/祭坛/NPC/商店对话逻辑
-│   └── title.gd           # 主菜单：标题、生涯统计、进入营地 / 重置存档（二次确认）/ 退出
+│   ├── title.gd           # 主菜单：标题、生涯统计、进入营地 / 重置存档（二次确认）/ 退出
+│   ├── economy.gd         # 金币经济配置表（F 部分）：击杀/清房/宝箱/首通/通关奖励数值、局内商店商品表、明细显示顺序
 ├── assets/sprites/        # 精灵贴图（透明 PNG）
 ├── tools/                 # 开发自检脚本
 │   ├── flow_test.gd       # 无头流程自检（局内流程 + 海克斯，137 项断言）
 │   ├── meta_test.gd       # 无头 E 部分自检（存档 / 主菜单 / 局外五层 / NPC / 商店 / 暂停，102 项断言）
+│   ├── economy_test.gd    # 无头 F 部分自检（金币来源与消费、首通只发一次、倍率、明细、入账、局外消费守恒，73 项断言）
 │   └── screenshot.gd      # 自动跑一段并截图到系统临时目录（17 张）
 └── docs/screenshots/      # 本项目自带截图
 ```
@@ -267,6 +293,8 @@
 | `scripts/hub_hud.gd` | 局外 UI：`set_header / set_prompt / show_dialog(title, text, options) / hide_dialog / is_dialog_open`；信号 `option_chosen(key)` | 顶部/底部坐标、对话框样式 `_build_dialog()` |
 | `scripts/title.gd` | 主菜单：统计 `_refresh_stats()`、`_on_start()` → `hub.tscn`、`_on_reset()`（二次确认）→ `SaveData.delete_save()`、回车进入 | 标题文案、按钮 |
 | `scripts/main.gd`（E 新增部分） | `_ready()` 里 `SaveData.ensure_loaded()` 并连接 `back_to_hub_requested / pause_resume_requested / pause_hub_requested`；`start_run()` 里 `SaveData.apply_meta_bonuses(player)`；`_on_reward_chosen()` 里大 BOSS 层 `record_big_boss_clear()`、通关 / 死亡时 `_bank_run_coins()` 存金币；`_toggle_pause() / _resume_from_pause() / _pause_back_to_hub() / _back_to_hub()`；`_unhandled_input` 里 `pause` 键 | 结算金币写入、暂停行为 |
+| `scripts/main.gd`（F 新增部分） | `_add_coins(amount, source, use_mult)` 本局加金币唯一入口（记账 → 乘 `coin_mult` → 刷 HUD）；`_reset_coin_tracking()`；`_coin_breakdown_text()` 生成结算「金币明细」；`coin_sources` 五个来源 / `coins_spent`；`_on_room_cleared()` 发清房奖励；`_on_reward_chosen()` 发大层首通奖励与通关奖励 | 新增金币来源就在 `coin_sources` 加一个键 + `economy.gd :: SOURCE_LABELS` 加一行，再调 `_add_coins()` |
+| `scripts/economy.gd` | 静态配置表：`kill_coins / room_clear_bonus / first_clear_bonus / shop_offer`、`SHOP_OFFERS`、`VICTORY_BONUS`、`TREASURE_COINS` | 调整整条金币经济线的数值都改这里 |
 
 ### 流程（想读懂代码按这个顺序）
 
@@ -278,7 +306,7 @@
 4. `_enter_room(cell, from_dir)`：清场 → 摆玩家位置 → `_build_doors()`（按 `dungeon.neighbors()` 摆门）→ 按 `room["type"]` 放内容（战斗/宝箱/商店/BOSS）→ `_update_doors()` → `hud.set_map()`。
 5. 每物理帧 `_physics_process()`：若当前房间已清空，检查玩家是否走到某扇门附近（`DOOR_TRIGGER_DIST`）→ `_enter_room(next_cell, dir)`；同时检查宝箱结晶（拾取）与商店商品（购买）。
 6. 战斗命中走 B 部分的信号链（`player` → `main` → `slash/player_projectile/aoe_burst` → `enemy.take_damage` → `on_enemy_hit` 飘字/屏震）。
-7. 敌人死亡 `_on_enemy_died()`：掉金币（×`player.coin_mult`）→ `_enemies_alive == 0` → `_on_room_cleared()`：标记 `cleared`、`_update_doors()` 开门、刷新小地图；若是 BOSS 房 → `_open_reward()`：`Hexes.roll(floor, 3)` 抽 3 张 → `hud.show_reward()` → 点某张卡的「刷新」走 `_on_reward_refresh(i)`（每格限 1 次，`Hexes.refresh` 重抽并 `hud.refresh_reward_card`）→ 选择走 `_on_reward_chosen(i)` → `Hexes.apply(player, id)` → 若是大 BOSS 层 `SaveData.record_big_boss_clear(layer)` → `floor_num += 1` → `_build_floor()`（超过总层数则 `_bank_run_coins(true)` 存金币并 `show_victory(..., SaveData.gold)` 通关结算）。
+7. 敌人死亡 `_on_enemy_died()`：掉金币（`Economy.kill_coins` → `_add_coins(drop, "kill")`，×`player.coin_mult`）→ `_enemies_alive == 0` → `_on_room_cleared()`：标记 `cleared`、`_update_doors()` 开门、刷新小地图；普通战斗房再发一次清房奖励 `_add_coins(Economy.room_clear_bonus(), "clear")`；若是 BOSS 房 → `_open_reward()`：`Hexes.roll(floor, 3)` 抽 3 张 → `hud.show_reward()` → 点某张卡的「刷新」走 `_on_reward_refresh(i)`（每格限 1 次，`Hexes.refresh` 重抽并 `hud.refresh_reward_card`）→ 选择走 `_on_reward_chosen(i)` → `Hexes.apply(player, id)` → 若是大 BOSS 层且首次通关：`SaveData.record_big_boss_clear(layer)` 返回 true → `_add_coins(Economy.first_clear_bonus(layer), "first_clear")` →（若 floor_num ≥ 15）`_add_coins(Economy.VICTORY_BONUS, "victory", false)` → `_bank_run_coins(true)` 存金币并 `show_victory(..., SaveData.gold, _coin_breakdown_text())` 通关结算；否则 `floor_num += 1` → `_build_floor()`。
 8. 玩家死亡 → `GAME_OVER` → `_bank_run_coins(false)` 把本局金币存入营地 → 结算面板（「重新开始（R）」或「返回营地」）。
 9. 局内按 `Esc` → `_toggle_pause()`（`get_tree().paused = true` + `hud.show_pause()`）→「继续游戏」`_resume_from_pause()` / 「返回营地」`_pause_back_to_hub()`（取消暂停 → `_bank_run_coins(false)` → `hub.tscn`）；在武器选择界面按 `Esc` 直接回营地（不结算）。
 
@@ -325,15 +353,19 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 #    局外加成生效 / 大 BOSS 解锁下一层 / 死亡存金币（不重复结算）/ 暂停与返回营地 / 局外加成逐项 / 存档往返 / 主菜单统计
 & $exe --headless --path . -s res://tools/meta_test.gd
 
-# 3. 自动开窗口跑一段，把 17 张截图存到系统临时目录（ember_*.png，末尾 6 张为 E 部分：pause/title/hub/hub_dialog/hub_teleport/hub_layer2）
+# 3. 无头 F 部分自检：金币配置表 / 局内来源（击杀·小BOSS·大BOSS·清房只发一次·宝箱·首通只发一次·倍率·通关）/
+#    局内商店三件商品扣钱与生效 / 金币明细与死亡·通关入账 / 局外消费（金币不足→凑够→扣款）与总账守恒 / 存档往返
+& $exe --headless --path . -s res://tools/economy_test.gd
+
+# 4. 自动开窗口跑一段，把 17 张截图存到系统临时目录（ember_*.png，末尾 6 张为 E 部分：pause/title/hub/hub_dialog/hub_teleport/hub_layer2）
 & $exe --path . -s res://tools/screenshot.gd
 ```
 
-目前 `flow_test.gd` 的 137 项、`meta_test.gd` 的 102 项断言全部通过（各连续跑多次均通过）。
+目前三套自检全部通过（各连续跑多次均通过）：`flow_test.gd` 137 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项，共 **312 项断言，0 失败**。
 
 ## 后续路线建议
 
-1. **30 项改造清单**：A 2.5D 底层、B 战斗系统、C 关卡结构、D 海克斯（蓝/紫/金三档池 + 三选一刷新面板）、E 存档与局外（存档、主菜单/暂停菜单、局外 5 层场景与 NPC 传送、NPC 互动成长、局外商店与武器获取）已完成，只剩 **F：金币经济串联与回归自检**（把局内金币来源/商店价格/局外价格/通关奖励统一调一遍数值，跑整套自检回归）。
+1. **30 项改造清单**：全部完成 —— A 2.5D 底层、B 战斗系统、C 关卡结构、D 海克斯（蓝/紫/金三档池 + 三选一刷新面板）、E 存档与局外（存档、主菜单/暂停菜单、局外 5 层场景与 NPC 传送、NPC 互动成长、局外商店与武器获取）、F 金币经济串联与回归自检（`economy.gd` 统一数值 + 清房/首通/通关奖励 + 金币明细 + 三套自检 312 项）。
 2. **手机端（Android）适配**：加虚拟摇杆映射到 `move_*` 动作；攻击改为自动瞄准最近敌人或按钮；在编辑器「项目 → 导出」添加 Android 预设（需要 Android SDK + 调试密钥）。
 3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新海克斯往 `hexes.gd :: POOL` 追加并在 `apply()` 写效果；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
 4. **局外成长 / 存档**：已由 E 部分实现（`save_data.gd` + `hub.gd`），可继续扩展：加新 NPC 往 `hub_data.gd :: NPCS` 加一条并在 `hub.gd :: _refresh_npc_dialog / _on_dialog_option` 支持新的 kind；新局外层要让 `hub_data.gd :: layer_theme / pedestal_weapon` 与 `world_data.gd :: THEMES` 一起加。

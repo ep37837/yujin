@@ -672,21 +672,25 @@ func hide_reward() -> void:
 	_reward_layer.visible = false
 
 
-## 死亡结算；camp_gold >= 0 时在下方显示「本局金币已存入营地（营地金币 N）」
-func show_game_over(floor_num: int, kills: int, coins: int = 0, camp_gold: int = -1) -> void:
+## 死亡结算；camp_gold >= 0 时在下方显示「本局金币已存入营地（营地金币 N）」，breakdown 为金币明细（F 部分）
+func show_game_over(floor_num: int, kills: int, coins: int = 0, camp_gold: int = -1, breakdown: String = "") -> void:
 	_over_title.text = "你倒下了"
 	_over_title.add_theme_color_override("font_color", Color(1.0, 0.5, 0.5))
 	_over_stats.text = "到达第 %d 层   ·   击杀 %d 个敌人   ·   金币 %d" % [floor_num, kills, coins]
+	if breakdown != "":
+		_over_stats.text += "\n" + breakdown
 	if camp_gold >= 0:
 		_over_stats.text += "\n本局金币已存入营地（营地金币 %d）" % camp_gold
 	_over_layer.visible = true
 
 
 ## 通关结算（打败第 5 大层大 BOSS 并选完奖励后）
-func show_victory(floor_num: int, kills: int, coins: int = 0, camp_gold: int = -1) -> void:
+func show_victory(floor_num: int, kills: int, coins: int = 0, camp_gold: int = -1, breakdown: String = "") -> void:
 	_over_title.text = "通关！余烬不灭"
 	_over_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.4))
 	_over_stats.text = "击破全部 %d 层   ·   总击杀 %d 个敌人   ·   金币 %d" % [floor_num, kills, coins]
+	if breakdown != "":
+		_over_stats.text += "\n" + breakdown
 	if camp_gold >= 0:
 		_over_stats.text += "\n本局金币已存入营地（营地金币 %d）" % camp_gold
 	_over_layer.visible = true

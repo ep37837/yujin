@@ -23,6 +23,7 @@ const Fx := preload("res://scripts/fx.gd")
 const WorldData := preload("res://scripts/world_data.gd")
 const Dungeon := preload("res://scripts/dungeon.gd")
 const SaveData := preload("res://scripts/save_data.gd")
+const Economy := preload("res://scripts/economy.gd")
 const PLAYER_TEX := preload("res://assets/sprites/player.png")
 const ROCK_TEX := preload("res://assets/sprites/rock.png")
 const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
@@ -74,6 +75,8 @@ var _enemies_alive: int = 0
 var _reward_hexes: Array[Dictionary] = []
 var _reward_refreshed: Array[bool] = []
 var _run_banked: bool = false      # 本局金币是否已经存入营地（防止重复结算）
+var coin_sources: Dictionary = {"kill": 0, "clear": 0, "treasure": 0, "first_clear": 0, "victory": 0}   # 本局金币来源明细（F 部分）
+var coins_spent: int = 0           # 本局在商店房花掉的金币
 
 # 镜头震动
 var _cam_base: Vector3 = Vector3(0.0, 16.5, 10.3)
@@ -196,6 +199,7 @@ func _show_weapon_select() -> void:
 	_reward_hexes.clear()
 	_reward_refreshed.clear()
 	state = State.WEAPON_SELECT
+	_reset_coin_tracking()
 	hud.hide_reward()
 	hud.hide_game_over()
 	hud.set_stage("余烬")
@@ -242,6 +246,7 @@ func start_run(weapon_id: String = "sword") -> void:
 	kills = 0
 	coins = 0
 	_run_banked = false
+	_reset_coin_tracking()
 	_reward_hexes.clear()
 	_reward_refreshed.clear()
 	state = State.PLAYING
@@ -484,12 +489,13 @@ func _add_name_tag(e, text: String, color: Color, y: float) -> void:
 	e.add_child(l)
 
 
-## 宝箱房：中间一个金色「余烬结晶」，走近拾取 +15 金币
+## 宝箱房：中间一个金色「余烬结晶」，走近拾取 +15 金币（数值见 economy.gd :: TREASURE_COINS）
 func _spawn_treasure() -> void:
+	var val: int = Economy.TREASURE_COINS
 	var root := Node3D.new()
 	root.position = Vector3(0.0, 0.0, 0.0)
 	root.add_to_group("pickup")
-	root.set_meta("value", 15)
+	root.set_meta("value", val)
 
 	var sp := Sprite3D.new()
 	sp.texture = RING_TEX
@@ -505,7 +511,7 @@ func _spawn_treasure() -> void:
 	root.add_child(sp)
 
 	var lb := Label3D.new()
-	lb.text = "余烬结晶 · 拾取 +15 金币"
+	lb.text = "余烬结晶 · 拾取 +%d 金币" % val
 	lb.font = Fx.label_font()
 	lb.font_size = 44
 	lb.pixel_size = 0.007
@@ -520,29 +526,22 @@ func _spawn_treasure() -> void:
 
 
 func _pickup_crystal(node: Node) -> void:
-	var val: int = int(node.get_meta("value", 15))
-	coins += val
+	var val: int = int(node.get_meta("value", Economy.TREASURE_COINS))
+	var got: int = _add_coins(val, "treasure")
 	hud.set_coins(coins)
 	var pos: Vector3 = node.position
 	node.remove_from_group("pickup")
 	node.queue_free()
-	Fx.popup(self, pos, "+%d 金币" % val, Color(1.0, 0.86, 0.4), 56)
+	Fx.popup(self, pos, "+%d 金币" % got, Color(1.0, 0.86, 0.4), 56)
 	Fx.ring_burst(self, pos, 1.4, Color(1.0, 0.86, 0.4), 0.35, 0.3)
-	hud.set_prompt("拾取了余烬结晶：+%d 金币" % val)
+	hud.set_prompt("拾取了余烬结晶：+%d 金币" % got)
 
 
-## 商店房：三件商品摆在房间中央，走近且金币足够就自动购买
-const SHOP_OFFERS := [
-	{"id": "heal", "name": "治疗药水", "desc": "回复 30 生命", "price": 12},
-	{"id": "damage", "name": "锋利剑刃", "desc": "攻击力 +3", "price": 18},
-	{"id": "max_hp", "name": "强健体魄", "desc": "最大生命 +25", "price": 15},
-]
-
-
+## 商店房：三件商品摆在房间中央，走近且金币足够就自动购买（商品表见 economy.gd :: SHOP_OFFERS）
 func _spawn_shop_items() -> void:
 	var xs := [-3.4, 0.0, 3.4]
-	for i in SHOP_OFFERS.size():
-		var offer: Dictionary = SHOP_OFFERS[i]
+	for i in Economy.SHOP_OFFERS.size():
+		var offer: Dictionary = Economy.SHOP_OFFERS[i]
 		var root := Node3D.new()
 		root.position = Vector3(xs[i], 0.0, -1.8)   # 往房间深处摆一点，避免进房瞬间就踩到商品
 		root.add_to_group("shop_item")
@@ -591,15 +590,17 @@ func _try_buy(node: Node) -> void:
 		hud.set_prompt("金币不足：%s 需要 %d 金币（当前 %d）" % [offer["name"], price, coins])
 		return
 	coins -= price
+	coins_spent += price
 	hud.set_coins(coins)
+	var amount: float = float(offer.get("amount", 0.0))
 	match offer["id"]:
 		"heal":
-			player.heal(30.0)
+			player.heal(amount)
 		"damage":
-			player.damage += 3.0
+			player.damage += amount
 		"max_hp":
-			player.max_hp += 25.0
-			player.hp = minf(player.hp + 25.0, player.max_hp)
+			player.max_hp += amount
+			player.hp = minf(player.hp + amount, player.max_hp)
 			player.hp_changed.emit(player.hp, player.max_hp)
 	node.set_meta("sold", true)
 	node.remove_from_group("shop_item")
@@ -853,17 +854,10 @@ func _on_player_dash(pos: Vector3, dir: Vector3, flip: bool) -> void:
 
 func _on_enemy_died(enemy) -> void:
 	kills += 1
-	# 击杀掉金币（海克斯「财富猎手」会让金币 ×1.5）
-	var drop: int = 2 + int((WorldData.layer_index(floor_num) - 1) * 0.5)
-	if enemy.is_miniboss:
-		drop = 8
-	elif enemy.is_big_boss:
-		drop = 15
-	if is_instance_valid(player) and player.coin_mult != 1.0:
-		drop = int(round(float(drop) * player.coin_mult))
-	coins += drop
-	hud.set_coins(coins)
-	Fx.popup(self, enemy.global_position, "+%d 金币" % drop, Color(1.0, 0.85, 0.35), 42)
+	# 击杀掉金币（数值见 economy.gd；海克斯「财富猎手」会让金币 ×1.5）
+	var drop: int = Economy.kill_coins(floor_num, enemy.is_miniboss, enemy.is_big_boss)
+	var got: int = _add_coins(drop, "kill")
+	Fx.popup(self, enemy.global_position, "+%d 金币" % got, Color(1.0, 0.85, 0.35), 42)
 	# 海克斯「财富猎手」：击杀回血
 	if is_instance_valid(player) and player.alive and player.kill_heal > 0.0:
 		player.heal(player.kill_heal)
@@ -883,6 +877,13 @@ func _on_room_cleared() -> void:
 	if room["type"] == Dungeon.TYPE_BOSS:
 		hud.set_prompt("BOSS 已被击败 · 选择一张海克斯后进入下一小层")
 		_open_reward()
+	elif room["type"] == Dungeon.TYPE_BATTLE:
+		# 战斗房首次清空奖励（BOSS 房不算，BOSS 本身掉币已给）
+		var bonus: int = _add_coins(Economy.room_clear_bonus(floor_num), "clear")
+		if is_instance_valid(player):
+			Fx.popup(self, player.position + Vector3(0.0, 2.5, 0.0), "清房奖励 +%d 金币" % bonus, Color(1.0, 0.9, 0.5), 46)
+		hud.set_prompt("房间已清空（清房奖励 +%d 金币）· 房门已开启，走近门前往相邻房间" % bonus)
+		Fx.ring_burst(self, player.position, 1.6, Color(0.6, 1.0, 0.7), 0.4, 0.3)
 	else:
 		hud.set_prompt("房间已清空 · 房门已开启，走近门前往相邻房间")
 		Fx.ring_burst(self, player.position, 1.6, Color(0.6, 1.0, 0.7), 0.4, 0.3)
@@ -925,14 +926,20 @@ func _on_reward_chosen(index: int) -> void:
 	hud.hide_reward()
 	_reward_hexes.clear()
 	_reward_refreshed.clear()
-	# 站在大层最后一小层（大 BOSS 层）→ 记录大层通关：解锁下一层局外营地
+	# 站在大层最后一小层（大 BOSS 层）→ 记录大层通关：解锁下一层局外营地；首次通关该大层发首通奖励
 	if WorldData.is_big_boss_floor(floor_num):
-		SaveData.record_big_boss_clear(WorldData.layer_index(floor_num))
+		var layer: int = WorldData.layer_index(floor_num)
+		var first: bool = SaveData.record_big_boss_clear(layer)
+		if first:
+			var bonus: int = _add_coins(Economy.first_clear_bonus(layer), "first_clear")
+			if is_instance_valid(player):
+				Fx.popup(self, player.position + Vector3(0.0, 2.7, 0.0), "大层首通奖励 +%d 金币" % bonus, Color(1.0, 0.86, 0.4), 54)
 	if floor_num >= WorldData.total_floors():
-		# 打败了最后一个大层的大BOSS：通关
+		# 打败了最后一个大层的大BOSS：通关（额外通关奖励，不乘倍率）
+		_add_coins(Economy.VICTORY_BONUS, "victory", false)
 		state = State.GAME_OVER
 		_bank_run_coins(true)
-		hud.show_victory(floor_num, kills, coins, SaveData.gold)
+		hud.show_victory(floor_num, kills, coins, SaveData.gold, _coin_breakdown_text())
 		return
 	floor_num += 1
 	_build_floor()
@@ -941,7 +948,7 @@ func _on_reward_chosen(index: int) -> void:
 func _on_player_died() -> void:
 	state = State.GAME_OVER
 	_bank_run_coins(false)
-	hud.show_game_over(floor_num, kills, coins, SaveData.gold)
+	hud.show_game_over(floor_num, kills, coins, SaveData.gold, _coin_breakdown_text())
 
 
 ## 把本局剩余金币存入营地（一局只结算一次；死亡 / 通关 / 中途返回营地都会调用）
@@ -951,6 +958,43 @@ func _bank_run_coins(victory: bool) -> int:
 	_run_banked = true
 	SaveData.finish_run(coins, floor_num, kills, victory)
 	return coins
+
+
+# ================================================================ 金币经济串联（F 部分）
+
+## 清空本局金币明细（开局 / 回到武器选择时调用）
+func _reset_coin_tracking() -> void:
+	coin_sources = {"kill": 0, "clear": 0, "treasure": 0, "first_clear": 0, "victory": 0}
+	coins_spent = 0
+
+
+## 本局加金币（唯一入口）：按来源记账 → 乘 coin_mult（可关）→ 刷新 HUD
+## source 取值："kill" 击杀 / "clear" 清房 / "treasure" 宝箱 / "first_clear" 大层首通 / "victory" 通关奖励
+func _add_coins(amount: int, source: String, use_mult: bool = true) -> int:
+	if amount <= 0:
+		return 0
+	var got: int = amount
+	if use_mult and is_instance_valid(player) and player.coin_mult != 1.0:
+		got = int(round(float(amount) * player.coin_mult))
+	coins += got
+	coin_sources[source] = int(coin_sources.get(source, 0)) + got
+	hud.set_coins(coins)
+	return got
+
+
+## 结算面板上的「金币明细」一行（例：金币明细：击杀 42 · 清房 15 · 宝箱 30 · 首通 30 · 通关奖励 150 · 商店花费 12 ｜ 结余 255）
+func _coin_breakdown_text() -> String:
+	var parts: Array[String] = []
+	for pair in Economy.SOURCE_LABELS:
+		var v: int = int(coin_sources.get(String(pair[0]), 0))
+		if v > 0:
+			parts.append("%s %d" % [String(pair[1]), v])
+	var txt: String = "金币明细："
+	txt += " · ".join(parts) if parts.size() > 0 else "无进账"
+	if coins_spent > 0:
+		txt += " · 商店花费 %d" % coins_spent
+	txt += " ｜ 结余 %d" % coins
+	return txt
 
 
 # ================================================================ 暂停 / 返回营地（E 部分）

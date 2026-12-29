@@ -35,6 +35,16 @@ func _wait(frames: int) -> void:
 		await physics_frame
 
 
+## F 部分：金币要乘上玩家的 coin_mult（海克斯「财富猎手」+50%），断言时按同样规则换算
+func _with_mult(p, base: int) -> int:
+	var m: float = 1.0
+	if p != null:
+		m = float(p.coin_mult)
+	if m == 1.0:
+		return base
+	return int(round(float(base) * m))
+
+
 func _fx_labels(main) -> int:
 	var n := 0
 	for c in main.fx.get_children():
@@ -365,7 +375,7 @@ func _run() -> void:
 	var c0: int = main.coins
 	p.position = Vector3(0.0, 0.0, 0.6)
 	await _wait(4)
-	_check(main.coins == c0 + 15, "靠近拾取后金币 +15（%d → %d）" % [c0, main.coins])
+	_check(main.coins == c0 + _with_mult(p, 15), "靠近拾取后金币 +15（%d → %d）" % [c0, main.coins])
 	_check(get_nodes_in_group("pickup").size() == 0, "拾取后结晶消失")
 	_check(main.hud._coins_label.text == "金币：%d" % main.coins, "HUD 金币数同步更新")
 
@@ -424,7 +434,7 @@ func _run() -> void:
 	boss.take_damage(9999999.0)
 	await process_frame
 	_check(main.state == PState.REWARD, "击败 BOSS 后进入 REWARD 状态")
-	_check(main.coins == coins_k + 8, "小BOSS 掉落 8 金币")
+	_check(main.coins == coins_k + _with_mult(p, 8), "小BOSS 掉落 8 金币")
 	await create_timer(0.75).timeout
 	_check(main.hud._reward_layer.visible and main.hud._reward_box.get_child_count() == 3 and main.hud._reward_cards.size() == 3, "海克斯三选一面板出现 3 张卡片")
 	var hex_ids: Array = []
