@@ -1,0 +1,42 @@
+{
+  "bat": {
+    "bottom": -0.017,
+    "height": 2.622,
+    "left": -1.372,
+    "right": 1.383,
+    "top": 2.606,
+    "width": 2.756
+  },
+  "boss": {
+    "bottom": 0.45,
+    "height": 2.356,
+    "left": -1.972,
+    "right": 1.961,
+    "top": 2.806,
+    "width": 3.933
+  },
+  "brute": {
+    "bottom": 0.006,
+    "height": 2.333,
+    "left": -1.239,
+    "right": 1.361,
+    "top": 2.339,
+    "width": 2.6
+  },
+  "mage": {
+    "bottom": 0.006,
+    "height": 2.578,
+    "left": -1.15,
+    "right": 1.139,
+    "top": 2.583,
+    "width": 2.289
+  },
+  "slime": {
+    "bottom": -0.061,
+    "height": 2.0,
+    "left": -0.906,
+    "right": 0.917,
+    "top": 1.939,
+    "width": 1.822
+  }
+}

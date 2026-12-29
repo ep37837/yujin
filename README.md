@@ -1,6 +1,6 @@
 # 余烬
 
-一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），角色与怪物用朝向相机的 `Sprite3D` 精灵，移动与战斗判定都在 XZ 水平面上进行。
+一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），主角用朝向相机的 `Sprite3D` 精灵，**怪物已换成真正的 3D 模型**（可转向 + 骨骼动画，暂定占位模型，缺失时自动回退到 `Sprite3D` 贴图），移动与战斗判定都在 XZ 水平面上进行。
 一局流程：**主菜单 → 局外营地**（5 层营地，和 5 个大层一一对应；可和 NPC 互动成长、在商店买武器、用传送石碑在已打通的层间传送、走进「远征之门」出征）→ 开局五选一武器 → 每个「小层」是一张以撒式网格房间地图（5~8 间房，右上角小地图）→ 清空战斗房开门、逛商店/宝箱房 → 打到最深处 BOSS 房 → 三选一**海克斯**（蓝/紫/金三档，每格可刷新一次）→ 下一小层；每 3 个小层进入下一个大层，5 个大层依次为王国、精灵之森、矮人国、女巫谷、魔王城，打完魔王城大 BOSS 即通关。每局结束（死亡 / 通关 / 暂停中返回营地）本局剩余金币会存入营地，进度的读写见下方「存档与局外营地（E 部分）」。
 
 ![主菜单](docs/screenshots/title.png)
@@ -34,6 +34,27 @@
 | 主菜单 | 回车 / 空格，或点击按钮 | 「进入营地」/「重置存档」/「退出游戏」 |
 
 ## 已实现的肉鸽要素
+
+### 怪物 3D 模型（美术实验 · 暂定占位）
+
+怪物外观已经从「永远正对相机的 `Sprite3D` 纸片」换成了 **真正带骨骼动画的 3D 模型**（`.glb`），可以转向、有体积、有动作。当前这 5 个只是**暂定占位模型**（用来跑通流程，后面会大改）：小怪来自 Quaternius《Ultimate Monsters》CC0 包（`slime` 粉史莱姆 / `bat` 小鸟 Birb / `mage` 巫师 / `brute` 兽人），大 BOSS 先用包里的飞行恶魔占位，后续再换成 AI 生成的专属模型。
+
+| 怪物 | 占位模型 | 自动匹配的动作（glb 自带） |
+|---|---|---|
+| 史莱姆 SLIME | Pink Slime | Idle / Walk / Bite_Front / HitRecieve / Death |
+| 蝙蝠 BAT | Birb | 同上 |
+| 法师 MAGE | Wizard | 同上 |
+| 蛮兽 BRUTE | Orc Enemy | 同上 |
+| BOSS | Demon（占位） | Flying_Idle / Fast_Flying / Punch / HitReact / Death |
+
+![五种怪物模型展示](docs/screenshots/model_showcase.png)
+
+- **文件约定**：`assets/models/enemies/{slime,bat,mage,brute,boss}.glb`，与 `enemy.gd` 的 `Kind` 枚举顺序一一对应。替换时**同名覆盖**即可；删掉某个 glb 就自动回退到 `assets/sprites/` 里的原贴图。
+- **尺寸自动归一化**：进战后 `enemy.gd :: _normalize_model()` 读 `assets/models/enemies/model_fit.json`（由 `tools/model_fit.gd` 正交渲染 + 像素包围盒标定得到，能正确处理蒙皮后的真实大小），把模型最长边对齐到 `sprite_height`、脚底贴地、左右居中；小 BOSS / 大 BOSS 的放大倍率照旧生效。**换了新 glb 后跑一次 `tools/model_fit.gd` 重新标定**（没标定数据时会退回引擎包围盒估算，尺寸可能不准）。
+- **动作状态机**：`enemy.gd :: _build_anim_map()` 按动画名后缀自动匹配 `idle / move / attack / hurt / death`（按名字包含 Idle、Walk 或 Fast_Flying、Bite_Front／Punch／Headbutt、HitRecieve／HitReact、Death 来认，新模型按这个命名即可）；没有动画的静态模型也能用（会静止显示）。受击播放受击动作 0.22 秒，死亡播放死亡动作并压扁消失。
+- **朝向**：模型会绕 Y 轴平滑转向玩家（冲撞 / 跃击时面向出招方向），不再永远正对相机。
+- **统一着色**：`assets/shaders/enemy_model.gdshader` 替换模型原材质——保留每个部位原本的底色，再乘主题染色 `tint` 和状态色；受击闪白、红/蓝蓄力脉冲通过叠加自发光实现，和原来 `Sprite3D` 的 `modulate` 视觉语言一致（红/蓝光预警照样好认）。
+- **调试工具**：`tools/model_showcase.gd` 把五种怪物并排摆出来截图（就是上面这张图）；`tools/model_fit.gd` 重新生成尺寸标定。
 
 ### 关卡结构（C 部分）
 
@@ -242,7 +263,7 @@
 │   ├── minimap.gd         # 右上角小地图（Control 自绘）
 │   ├── weapons.gd         # 武器数据表（5 把武器的数值、特攻、大招、解锁状态）
 │   ├── player.gd          # 玩家：移动/瞄准/普攻/特攻/大招/闪避/防御/防反/受伤
-│   ├── enemy.gd           # 敌人：数值配置 + 主题染色/小BOSS/大BOSS + 追击 AI + 蓄力红蓝状态机
+│   ├── enemy.gd           # 敌人：数值配置 + 主题染色/小BOSS/大BOSS + 追击 AI + 蓄力红蓝状态机 + 3D 模型加载/动作/转向/着色（缺模型回退 Sprite3D）
 │   ├── slash.gd           # 近战挥砍命中结算（回调攒能量 / 吸血 / 命中反馈）
 │   ├── player_projectile.gd   # 玩家投射物飞行、追踪、穿透、命中
 │   ├── aoe_burst.gd       # 圆形范围延迟结算
@@ -256,12 +277,16 @@
 │   ├── hub.gd             # 局外场景：搭建舞台、按层生成交互点、WASD 移动与 E 就近交互、传送/祭坛/NPC/商店对话逻辑
 │   ├── title.gd           # 主菜单：标题、生涯统计、进入营地 / 重置存档（二次确认）/ 退出
 │   ├── economy.gd         # 金币经济配置表（F 部分）：击杀/清房/宝箱/首通/通关奖励数值、局内商店商品表、明细显示顺序
-├── assets/sprites/        # 精灵贴图（透明 PNG）
-├── tools/                 # 开发自检脚本
+├── assets/sprites/        # 精灵贴图（透明 PNG）：主角、场景物件、怪物回退贴图
+├── assets/models/enemies/ # 怪物 3D 模型（暂定占位）：slime/bat/mage/brute/boss.glb + model_fit.json（尺寸标定）+ README.txt（来源与替换说明）
+├── assets/shaders/        # enemy_model.gdshader：怪物模型统一着色（底色 × 主题染色 × 状态色 + 自发光）
+├── tools/                 # 开发自检脚本与美术工具
 │   ├── flow_test.gd       # 无头流程自检（局内流程 + 海克斯，137 项断言）
 │   ├── meta_test.gd       # 无头 E 部分自检（存档 / 主菜单 / 局外五层 / NPC / 商店 / 暂停，102 项断言）
 │   ├── economy_test.gd    # 无头 F 部分自检（金币来源与消费、首通只发一次、倍率、明细、入账、局外消费守恒，73 项断言）
-│   └── screenshot.gd      # 自动跑一段并截图到系统临时目录（17 张）
+│   ├── screenshot.gd      # 自动跑一段并截图到系统临时目录（17 张）
+│   ├── model_fit.gd       # 怪物模型尺寸标定：正交渲染 glb 扫描像素包围盒 → 写 model_fit.json（需开窗口）
+│   └── model_showcase.gd  # 五种怪物并排展示截图 → docs/screenshots/model_showcase.png（需开窗口）
 └── docs/screenshots/      # 本项目自带截图
 ```
 
@@ -281,7 +306,7 @@
 | `scripts/world_data.gd` | 5 个大层主题：色调 `tint`、敌人池 `pool`、小 BOSS `miniboss`、大 BOSS `boss`、对应武器 `weapon`；`SUBFLOORS_PER_LAYER=3`、`ROOMS_MIN/MAX=5/8` | 改层名/顺序/敌人池/加新大层都改 `THEMES` |
 | `scripts/dungeon.gd` | 每个小层的房间地图：随机游走生成、最远房做 BOSS 房、随机商店/宝箱房、`neighbors()/room_at()` | `MAX_COL/MAX_ROW` 地图范围、`generate()` 的类型分配 |
 | `scripts/minimap.gd` | 小地图自绘：已去过 / 相邻未探索 / 当前房间 / BOSS·商店·宝箱·起点标记 | `CELL/GAP` 格子大小、`_draw()` 里的颜色 |
-| `scripts/enemy.gd` | `setup(kind, floor_num, opts)`；`opts`: `tint` 主题染色、`elite` 小BOSS、`big_boss` 大BOSS、`name` 显示名；`_attack_table()` 红/蓝两招；状态机主循环 | `_attack_table()`、`setup()` 里的精英/大BOSS 倍率 |
+| `scripts/enemy.gd` | `setup(kind, floor_num, opts)`；`opts`: `tint` 主题染色、`elite` 小BOSS、`big_boss` 大BOSS、`name` 显示名；`_attack_table()` 红/蓝两招；状态机主循环；**模型外观**：`_setup_model()` 加载 glb、`_normalize_model()` 按 `model_fit.json` 归一化并换 shader 材质、`_build_anim_map()/_update_anim()` 动作状态机、`_update_facing()` 转向、`_update_visual()` 染色/闪白/红蓝脉冲 | `_attack_table()`、`setup()` 里的精英/大BOSS 倍率；换怪物模型见 `assets/models/enemies/README.txt` |
 | `scripts/weapons.gd` | 5 把武器的伤害/攻速/移速/特攻/大招数值与解锁列表 | `DATA` 里改数值；`unlocked` 是已解锁武器 |
 | `scripts/player.gd` | 输入移动、鼠标射线瞄准、按武器分派普攻/特攻/大招、闪避无敌、防御与防反、受伤与能量/蓝条；海克斯扩展属性（`attack_mult / special_mult / ult_mult / special_cost_mult / energy_gain_mult / counter_mult / hp_regen / kill_heal / coin_mult / berserk / revive_charges`）与复活 `_revive()` | `_do_normal()`、`_try_special()`、`_do_ultimate()`、`_on_guard_success()`、`_dmg_scale()` |
 | `scripts/fx.gd` | 静态工具：`popup()` 飘字、`ring_burst()` 地面圆环、`slash_fx()` 斩光、`shake()` 屏震、`label_font()` 中文字体 | 字号、显示时长 |
@@ -359,6 +384,12 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 
 # 4. 自动开窗口跑一段，把 17 张截图存到系统临时目录（ember_*.png，末尾 6 张为 E 部分：pause/title/hub/hub_dialog/hub_teleport/hub_layer2）
 & $exe --path . -s res://tools/screenshot.gd
+
+# 5. 美术工具（都需要开窗口）：
+#    换完怪物 glb 后重新标定尺寸 → 写 assets/models/enemies/model_fit.json
+& $exe --path . -s res://tools/model_fit.gd
+#    五种怪物并排展示截图 → docs/screenshots/model_showcase.png
+& $exe --path . -s res://tools/model_showcase.gd
 ```
 
 目前三套自检全部通过（各连续跑多次均通过）：`flow_test.gd` 137 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项，共 **312 项断言，0 失败**。
@@ -369,5 +400,5 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 2. **手机端（Android）适配**：加虚拟摇杆映射到 `move_*` 动作；攻击改为自动瞄准最近敌人或按钮；在编辑器「项目 → 导出」添加 Android 预设（需要 Android SDK + 调试密钥）。
 3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新海克斯往 `hexes.gd :: POOL` 追加并在 `apply()` 写效果；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
 4. **局外成长 / 存档**：已由 E 部分实现（`save_data.gd` + `hub.gd`），可继续扩展：加新 NPC 往 `hub_data.gd :: NPCS` 加一条并在 `hub.gd :: _refresh_npc_dialog / _on_dialog_option` 支持新的 kind；新局外层要让 `hub_data.gd :: layer_theme / pedestal_weapon` 与 `world_data.gd :: THEMES` 一起加。
-5. **换正式美术 / 音效**：替换 `assets/sprites/`，音效放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
+5. **正式美术 / 音效**：怪物目前是暂定的 3D 占位模型（Quaternius CC0），后续替换成正式模型：同名覆盖 `assets/models/enemies/*.glb`（大 BOSS 计划用 AI 生成专属模型）→ 跑 `tools/model_fit.gd` 标定尺寸 → 跑 `tools/model_showcase.gd` 看效果；主角仍用 `assets/sprites/player.png`（`Sprite3D`），场景贴图在 `assets/sprites/`，音效可放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
 6. **微信小游戏**：Godot 不能直接导出微信小游戏，需要届时用 Cocos Creator 重做前端或只做 H5 版本。

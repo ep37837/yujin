@@ -471,7 +471,7 @@ func _spawn_boss(theme: Dictionary) -> void:
 	else:
 		hud.set_enemies_text("小BOSS：%s" % info["name"])
 	hud.set_prompt("BOSS 房 · 蓝光可用防御挡下并防反，红光只能闪避")
-	_add_name_tag(e, String(info["name"]), Color(1.0, 0.45, 0.4) if big else Color(1.0, 0.8, 0.35), e.sprite_height + 0.45)
+	_add_name_tag(e, String(info["name"]), Color(1.0, 0.45, 0.4) if big else Color(1.0, 0.8, 0.35), e.top_y() + 0.45)
 
 
 ## 在敌人头顶挂一个名字标签（BOSS 用）

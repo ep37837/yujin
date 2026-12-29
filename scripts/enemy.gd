@@ -2,7 +2,8 @@ extends CharacterBody3D
 ## 敌人（2.5D）：setup(kind, floor) 决定种类与数值，然后自动追击玩家
 ## 攻击采用状态机：CHASE（追击）→ WINDUP（蓄力，身上闪红/蓝光并出现提示圈）→ STRIKE（出招）→ RECOVER（后摇）→ CHASE
 ## 每种敌人都有至少一种「红光」攻击（只能闪避）和一种「蓝光」攻击（可以防御挡下并防反）。
-## 移动与判定在 XZ 水平面上进行，外观用朝向相机的 Sprite3D 精灵。
+## 移动与判定在 XZ 水平面上进行；外观优先用 3D 模型（assets/models/enemies/<kind>.glb，
+## 可转向 + 骨骼动画 + 统一着色），模型缺失时自动回退到朝向相机的 Sprite3D 精灵。
 
 signal died(enemy)
 
@@ -17,6 +18,17 @@ const TEX_BOSS := preload("res://assets/sprites/enemy_boss.png")
 const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
 const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
 const Fx := preload("res://scripts/fx.gd")
+
+# ---------- 怪物 3D 模型（暂定占位模型，替换见 assets/models/enemies/README.txt） ----------
+const MODEL_DIR := "res://assets/models/enemies/"
+const MODEL_NAMES := ["slime", "bat", "mage", "brute", "boss"]   # 下标对应 Kind 枚举
+const MODEL_FIT_PATH := "res://assets/models/enemies/model_fit.json"   # 模型真实尺寸标定（tools/model_fit.gd 生成）
+const MODEL_SHADER := preload("res://assets/shaders/enemy_model.gdshader")
+# glb 里原本是朝 +Z 还是 -Z：模型根绕 Y 轴的额外偏转（0 表示模型自带朝向就是 +Z）
+const MODEL_YAW_OFFSET := 0.0
+
+static var _model_fit: Dictionary = {}
+static var _model_fit_loaded: bool = false
 
 const COLOR_RED := Color(1.0, 0.28, 0.28)
 const COLOR_BLUE := Color(0.35, 0.7, 1.0)
@@ -41,6 +53,17 @@ var sprite: Sprite3D
 var collision: CollisionShape3D
 var shadow: MeshInstance3D
 
+# ---------- 3D 模型外观（using_model = false 时走上面的 sprite 贴图） ----------
+var using_model: bool = false
+var model_root: Node3D = null               # 模型容器（朝向由它的 rotation.y 控制）
+var model_inst: Node3D = null               # 实例化出来的 glb 根节点（负责缩放与居中偏移）
+var anim_player: AnimationPlayer = null
+var model_mats: Array[ShaderMaterial] = []  # 每个 surface 一个独立材质，用于主题染色 / 闪白 / 红蓝脉冲
+var anim_map: Dictionary = {}               # 逻辑动作 idle/move/attack/hurt/death/jump → glb 里的动画名
+var _cur_anim: String = ""
+var _model_normalized: bool = false
+var _model_top_y: float = 0.0               # 归一化后模型实际顶端高度（给名字标签用）
+
 # ---------- 攻击状态机（外部可读，测试与调试用） ----------
 var state: int = State.CHASE
 var attack_color: String = ""                 # 本次攻击的闪光颜色："red" / "blue"
@@ -60,6 +83,8 @@ var _knock: Vector3 = Vector3.ZERO            # 击退速度
 var _flash: float = 0.0
 var _time: float = 0.0
 var _wobble_seed: float = 0.0
+var _hurt_t: float = 0.0
+var _facing: Vector3 = Vector3(0.0, 0.0, 1.0)   # 模型当前希望朝向的方向（XZ 平面）
 
 
 ## opts（可空）：{"tint": Color 主题染色, "elite": true 小BOSS, "big_boss": true 大BOSS, "name": String 显示名}
@@ -137,15 +162,20 @@ func setup(kind_: int, floor_num: int, opts: Dictionary = {}) -> void:
 
 	hp = max_hp
 
-	# 精灵：始终朝向相机，脚底贴地，高度按种类设定
-	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	sprite.shaded = false
-	sprite.double_sided = true
-	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	var tex_h: float = float(sprite.texture.get_height())
-	sprite.pixel_size = sprite_height / maxf(tex_h, 1.0)
-	sprite.position = Vector3(0.0, sprite_height * 0.5, 0.0)
+	# 外观：优先 3D 模型（真网格 + 骨骼动画），没有模型文件就回退到 Sprite3D 精灵
+	using_model = _setup_model()
+	if using_model:
+		sprite.visible = false
+	else:
+		sprite.visible = true
+		sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		sprite.shaded = false
+		sprite.double_sided = true
+		sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+		sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		var tex_h: float = float(sprite.texture.get_height())
+		sprite.pixel_size = sprite_height / maxf(tex_h, 1.0)
+		sprite.position = Vector3(0.0, sprite_height * 0.5, 0.0)
 
 	# 脚下阴影，大小跟着体型走
 	shadow.mesh = _make_shadow_mesh(radius * 3.0)
@@ -177,6 +207,235 @@ func _make_shadow_mesh(size: float) -> QuadMesh:
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	q.material = mat
 	return q
+
+
+# ================================================================ 3D 模型外观
+
+func _ready() -> void:
+	# setup() 通常在 add_child 之前调用；这里进树后再算包围盒做归一化（需要全局变换）
+	if using_model and not _model_normalized:
+		_normalize_model()
+
+
+## 加载并挂载本种类的 3D 模型；返回 false 表示没有模型（调用方回退到 Sprite3D）
+func _setup_model() -> bool:
+	var path: String = MODEL_DIR + MODEL_NAMES[kind] + ".glb"
+	if not ResourceLoader.exists(path):
+		return false
+	var packed = load(path)
+	if packed == null or not (packed is PackedScene):
+		return false
+	var inst: Node = (packed as PackedScene).instantiate()
+	if inst == null:
+		return false
+	if not (inst is Node3D):
+		inst.queue_free()
+		return false
+
+	model_root = Node3D.new()
+	model_root.name = "Model"
+	add_child(model_root)
+	model_inst = inst as Node3D
+	model_root.add_child(model_inst)
+
+	# 找动画播放器（glb 导入后通常是根场景下的 AnimationPlayer）
+	anim_player = _find_anim_player(model_inst)
+	if anim_player != null:
+		_build_anim_map()
+		# 循环动作设为循环播放（导入默认是不循环）
+		for key in ["idle", "move"]:
+			var an: String = String(anim_map.get(key, ""))
+			if an != "":
+				var a: Animation = anim_player.get_animation(an)
+				if a != null:
+					a.loop_mode = Animation.LOOP_LINEAR
+
+	return true
+
+
+func _find_anim_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for c in node.get_children():
+		var r := _find_anim_player(c)
+		if r != null:
+			return r
+	return null
+
+
+## 按名称后缀匹配 glb 自带的动作（Quaternius 包：CharacterArmature|Idle 等）
+func _build_anim_map() -> void:
+	anim_map.clear()
+	anim_map["idle"] = _pick_anim(["idle"])
+	anim_map["move"] = _pick_anim(["walk", "fast_flying", "run", "fly"])
+	anim_map["attack"] = _pick_anim(["bite_front", "punch", "headbutt", "attack"])
+	anim_map["hurt"] = _pick_anim(["hitrecieve", "hitreact", "hurt"])
+	anim_map["death"] = _pick_anim(["death"])
+	anim_map["jump"] = _pick_anim(["jump"])
+
+
+func _pick_anim(keys: Array) -> String:
+	if anim_player == null:
+		return ""
+	var names: Array = anim_player.get_animation_list()
+	# 先精确匹配「|后缀」，再宽松包含匹配
+	for key in keys:
+		for n in names:
+			var low := String(n).to_lower()
+			if low == String(key) or low.ends_with("|" + String(key)):
+				return String(n)
+	for key in keys:
+		for n in names:
+			var low2 := String(n).to_lower()
+			if low2.contains(String(key)):
+				return String(n)
+	return ""
+
+
+## 把模型每个表面的材质替换成项目统一 shader（保留原底色 → 可整体染色 / 闪白 / 红蓝脉冲）
+func _convert_materials(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				var base_col := Color.WHITE
+				var src = mi.get_active_material(s)
+				if src is BaseMaterial3D:
+					base_col = (src as BaseMaterial3D).albedo_color
+				var sm := ShaderMaterial.new()
+				sm.shader = MODEL_SHADER
+				sm.set_shader_parameter("base_color", base_col)
+				sm.set_shader_parameter("tint", Color.WHITE)
+				sm.set_shader_parameter("state_color", Color.WHITE)
+				sm.set_shader_parameter("glow", 0.0)
+				mi.set_surface_override_material(s, sm)
+				model_mats.append(sm)
+	for c in node.get_children():
+		_convert_materials(c)
+
+
+## 进树后按真实渲染尺寸把模型缩放到 sprite_height、脚底贴地、XZ 居中。
+## 尺寸优先取 model_fit.json（tools/model_fit.gd 用正交渲染 + 像素包围盒标定，能正确处理蒙皮摆动）；
+## 没有标定数据时退回引擎包围盒粗略估算（替换模型后建议重新跑一次 tools/model_fit.gd）。
+func _normalize_model() -> void:
+	_model_normalized = true
+	if model_inst == null:
+		return
+	# 1) 先换材质（材质替换不影响几何）
+	_convert_materials(model_inst)
+	var s: float = 0.0
+	var offset := Vector3.ZERO
+	var fit: Dictionary = _get_model_fit(MODEL_NAMES[kind])
+	if not fit.is_empty() and float(fit.get("width", 0.0)) > 0.0001 and float(fit.get("height", 0.0)) > 0.0001:
+		# 2a) 用标定数据：最长边对齐 sprite_height
+		var fw: float = float(fit["width"])
+		var fh: float = float(fit["height"])
+		s = sprite_height / maxf(fw, fh)
+		var cx: float = (float(fit.get("left", 0.0)) + float(fit.get("right", 0.0))) * 0.5
+		offset = Vector3(-cx * s, -float(fit.get("bottom", 0.0)) * s, 0.0)
+		_model_top_y = fh * s
+	else:
+		# 2b) 兜底：引擎包围盒（MeshInstance3D.get_aabb()，含蒙皮）
+		var inv: Transform3D = global_transform.affine_inverse()
+		var combined := AABB()
+		var first := true
+		for mi in _model_meshes(model_inst):
+			if mi.mesh == null:
+				continue
+			var wa: AABB = inv * (mi.global_transform * mi.get_aabb())
+			if first:
+				combined = wa
+				first = false
+			else:
+				combined = combined.merge(wa)
+		if first or combined.size.x <= 0.0001 or combined.size.y <= 0.0001:
+			return
+		var max_dim: float = maxf(maxf(combined.size.x, combined.size.y), combined.size.z)
+		s = sprite_height / maxf(max_dim, 0.001)
+		var center: Vector3 = combined.position + combined.size * 0.5
+		offset = Vector3(-center.x * s, -combined.position.y * s, -center.z * s)
+		_model_top_y = combined.size.y * s
+	if s <= 0.0:
+		return
+	model_inst.scale = Vector3.ONE * s
+	model_inst.position = offset
+	model_root.rotation.y = MODEL_YAW_OFFSET
+
+
+static func _get_model_fit(key: String) -> Dictionary:
+	if not _model_fit_loaded:
+		_model_fit_loaded = true
+		if FileAccess.file_exists(MODEL_FIT_PATH):
+			var parsed = JSON.parse_string(FileAccess.get_file_as_string(MODEL_FIT_PATH))
+			if parsed is Dictionary:
+				_model_fit = parsed
+	return _model_fit.get(key, {})
+
+
+func _model_meshes(node: Node, out: Array = []) -> Array:
+	if node is MeshInstance3D:
+		out.append(node)
+	for c in node.get_children():
+		_model_meshes(c, out)
+	return out
+
+
+## 模型实际顶端高度（Sprite 回退时就是 sprite_height），给头顶名字标签定位用
+func top_y() -> float:
+	if using_model:
+		return _model_top_y if _model_top_y > 0.0 else sprite_height
+	return sprite_height
+
+
+func _play_anim_direct(key: String, blend: float = 0.1) -> void:
+	if anim_player == null:
+		return
+	var an: String = String(anim_map.get(key, ""))
+	if an == "":
+		return
+	_cur_anim = an
+	anim_player.play(an, blend)
+	if key == "death" or key == "hurt":
+		# 一次性动作：不循环，从头播放
+		if anim_player.has_animation(an):
+			anim_player.seek(0.0, true)
+
+
+func _set_anim(key: String) -> void:
+	if anim_player == null:
+		return
+	var an: String = String(anim_map.get(key, ""))
+	if an == "" or an == _cur_anim:
+		return
+	_cur_anim = an
+	anim_player.play(an, 0.15)
+
+
+## 按当前状态机切换动作：受击 > 蓄力/出招 > 后摇待机 > 追击（移动 / 待机）
+func _update_anim(delta: float) -> void:
+	if anim_player == null or _dead:
+		return
+	_hurt_t = maxf(_hurt_t - delta, 0.0)
+	if _hurt_t > 0.0:
+		_set_anim("hurt")
+	elif state == State.WINDUP or state == State.STRIKE:
+		_set_anim("attack")
+	elif state == State.RECOVER:
+		_set_anim("idle")
+	else:
+		var moving: bool = velocity.length() > 0.2 or _knock.length() > 0.4
+		_set_anim("move" if moving else "idle")
+
+
+## 让模型绕 Y 轴平滑转向目标方向（3D 模型不再像纸片那样永远正对相机）
+func _update_facing(delta: float) -> void:
+	if model_root == null:
+		return
+	var d: Vector3 = _facing
+	if d.length() < 0.001:
+		return
+	var target: float = atan2(d.x, d.z) + MODEL_YAW_OFFSET
+	model_root.rotation.y = lerp_angle(model_root.rotation.y, target, clampf(10.0 * delta, 0.0, 1.0))
 
 
 # ================================================================ 攻击表
@@ -229,6 +488,7 @@ func _physics_process(delta: float) -> void:
 	_time += delta
 	_flash = maxf(_flash - delta, 0.0)
 	_update_visual()
+	_update_anim(delta)
 
 	var player = get_tree().get_first_node_in_group("player")
 	var move_vel := Vector3.ZERO
@@ -238,6 +498,13 @@ func _physics_process(delta: float) -> void:
 		to_player.y = 0.0
 		var dist := to_player.length()
 		var dir := to_player / maxf(dist, 0.001)
+
+		# 3D 模型朝向：追击时面向玩家，冲撞 / 跃击期间面向出招方向
+		var atk_type: String = String(_attack_def.get("type", ""))
+		if state == State.STRIKE and (atk_type == "lunge" or atk_type == "leap") and _strike_dir.length() > 0.05:
+			_facing = _strike_dir
+		else:
+			_facing = dir
 
 		match state:
 			State.CHASE:
@@ -277,6 +544,7 @@ func _physics_process(delta: float) -> void:
 	velocity = move_vel + _knock
 	velocity.y = 0.0
 	move_and_slide()
+	_update_facing(delta)
 
 
 func _chase_velocity(dir: Vector3, dist: float, _delta: float) -> Vector3:
@@ -439,7 +707,16 @@ func _update_visual() -> void:
 		c = Color(c2.r * 1.7 + 0.2, c2.g * 1.7 + 0.2, c2.b * 1.7 + 0.2)
 	elif state == State.RECOVER:
 		c = Color(0.8, 0.8, 0.86)
-	sprite.modulate = Color(tint.r * c.r, tint.g * c.g, tint.b * c.b, sprite.modulate.a)
+	if using_model:
+		# 3D 模型：把主题染色 × 状态色传给统一 shader；分量 > 1 时叠加自发光（闪白 / 蓄力脉冲）
+		var st := Color(tint.r * c.r, tint.g * c.g, tint.b * c.b, 1.0)
+		var glow: float = clampf(maxf(maxf(c.r, c.g), c.b) - 1.0, 0.0, 2.5) * 0.9
+		for m in model_mats:
+			m.set_shader_parameter("tint", tint)
+			m.set_shader_parameter("state_color", st)
+			m.set_shader_parameter("glow", glow)
+	else:
+		sprite.modulate = Color(tint.r * c.r, tint.g * c.g, tint.b * c.b, sprite.modulate.a)
 
 
 func _spawn_projectile(dir: Vector3) -> void:
@@ -464,6 +741,7 @@ func take_damage(amount: float, knock_dir: Vector3 = Vector3.ZERO, knock_power: 
 		return 0.0
 	hp -= amount
 	_flash = 0.1
+	_hurt_t = 0.22
 	_knock += knock_dir * knock_power
 	if hp <= 0.0:
 		_die()
@@ -476,7 +754,15 @@ func _die() -> void:
 	collision.set_deferred("disabled", true)
 	died.emit(self)
 	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(self, "scale", Vector3(1.4, 0.12, 1.4), 0.12)
-	tw.tween_property(sprite, "modulate:a", 0.0, 0.18)
-	tw.chain().tween_callback(queue_free)
+	if using_model:
+		# 3D 模型：播放死亡动作 + 压扁，稍后移除
+		_play_anim_direct("death", 0.05)
+		tw.set_parallel(true)
+		tw.tween_property(self, "scale", Vector3(1.2, 0.16, 1.2), 0.3)
+		tw.chain().tween_interval(0.12)
+		tw.chain().tween_callback(queue_free)
+	else:
+		tw.set_parallel(true)
+		tw.tween_property(self, "scale", Vector3(1.4, 0.12, 1.4), 0.12)
+		tw.tween_property(sprite, "modulate:a", 0.0, 0.18)
+		tw.chain().tween_callback(queue_free)
