@@ -3,7 +3,7 @@ extends SceneTree
 ## 用法（项目根目录下，需要开窗口）：
 ##   godot --path . -s res://tools/scene_gallery.gd
 ## 输出：系统临时目录 ember_scenes/layer{1..5}_{battle|treasure|shop|boss}.png（1280×720）
-## 自检：每间房都会核对 main._backdrop_path_now 是否等于该大层 + 该房型对应的背景图路径（SCENE CHECK ... OK）。
+## 自检：每间房都会核对 main._scene_key_now 是否为该大层 + 该房型（SCENE CHECK ... OK）。
 
 const WorldDataScript = preload("res://scripts/world_data.gd")
 const LAYERS := ["kingdom", "elf", "dwarf", "witch", "demon"]
@@ -66,11 +66,12 @@ func _run() -> void:
 				await physics_frame
 			await _shot(out_dir, "layer%d_%s" % [layer, rtype])
 			total += 1
-			var expect: String = main.backdrop_path(LAYERS[li], rtype)
-			var ok: bool = main._backdrop_path_now == expect and main._backdrop.visible
+			var expect: String = main.scene_key(LAYERS[li], rtype)
+			var want_piece: bool = rtype != "battle"
+			var ok: bool = main._scene_key_now == expect and main._mural.visible and main.floor_mesh.visible and main._piece.visible == want_piece
 			if ok:
 				passed += 1
-			print("SCENE CHECK layer%d %s -> %s %s" % [layer, rtype, main._backdrop_path_now, "OK" if ok else "MISMATCH(expect %s)" % expect])
+			print("SCENE CHECK layer%d %s -> %s %s" % [layer, rtype, main._scene_key_now, "OK" if ok else "MISMATCH(expect %s)" % expect])
 
 	print("SCENE GALLERY: %d/%d passed" % [passed, total])
 	SaveData.delete_save()

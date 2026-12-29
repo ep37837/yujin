@@ -30,29 +30,29 @@ const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
 const DOOR_TEX := preload("res://assets/sprites/door.png")
 const RING_TEX := preload("res://assets/sprites/ring.png")
 
-# ---------- 局内场景背景板（5 大层 × 4 房型 = 20 张手绘场景图） ----------
-const BACKDROP_DIR := "res://assets/backgrounds/"
-const VIEW_W := 1280.0
-const VIEW_H := 720.0
-const BACKDROP_DIST := 40.0      # 背景板挂在相机前方多远（要大于场景里所有物体的距离）
-# 每种房型怎么把 1920×1080 的原画摆到 1280×720 屏幕上：
-#   scale = 相对 1280×720 屏幕的放大倍数（1.0 = 原画刚好铺满整屏；1.32 = 放大到 1689×950，左右略裁）
-#   top = 原画顶边在屏幕上的 y 坐标（负数 = 顶部裁掉）
-# 战斗 / 宝箱 / BOSS 房把原画的「地面线」对到 3D 可走区域的最远端（屏幕 y≈150），角色看起来就在原画地面上；
-# 商店房原画主体是摊位，整张完整显示、不裁切。
-const BACKDROP_LAYOUT := {
-	"battle": {"scale": 1.32, "top": -228.0},
-	"treasure": {"scale": 1.32, "top": -228.0},
-	"boss": {"scale": 1.32, "top": -228.0},
-	"shop": {"scale": 1.0, "top": 0.0},
+# ---------- 局内 3D 场景（5 大层 × 4 房型）：手绘贴图 + 真 3D 地板 / 墙体 / 布景 ----------
+const SCENE3D_DIR := "res://assets/scenes3d/"
+const WALL_MURAL_W := 20.0        # 远墙手绘墙幕宽度（米，居中贴远墙）
+const WALL_MURAL_Z := -7.46       # 墙幕所在 z（远墙内表面 -7.5 前面一点）
+const PIECE_Z := -7.25            # 宝箱 / 商店 / BOSS 中央布景所在 z（在北门后面、远墙前面）
+const FLOOR_UV_REPEAT := Vector3(14.0, 7.5, 1.0)
+# 每大层的 3D 墙体配色（取自该层战斗图墙面，深色墙身 + 亮一点墙顶压边）
+const THEME_SCENE := {
+	"kingdom": {"wall": "#162d40", "cap": "#36546a"},
+	"elf": {"wall": "#254525", "cap": "#5b7f41"},
+	"dwarf": {"wall": "#2c211d", "cap": "#69534a"},
+	"witch": {"wall": "#28374d", "cap": "#5d6e92"},
+	"demon": {"wall": "#2a2122", "cap": "#503134"},
 }
+# 宝箱 / 商店 / BOSS 房中央布景的世界高度（米，按主角 2.35m 立绘定比例：宝箱约 1.1m、摊主约 2m、BOSS 主视觉最高）
+const PIECE_HEIGHT := {"treasure": 2.3, "shop": 3.4, "boss": 4.15}
 
 enum State { WEAPON_SELECT, PLAYING, REWARD, GAME_OVER }
 
 # ---------- 场地尺寸（单位：米；原 2D 的 40 像素 = 1 米） ----------
 const ARENA := Rect2(-14.0, -7.5, 28.0, 15.0)  # XZ 平面上可活动的矩形（x, z）
 const WALL_THICKNESS := 0.8
-const WALL_HEIGHT := 2.4
+const WALL_HEIGHT := 5.6          # 墙体加高，远墙能占满屏幕上方形成封闭的 3D 房间
 const ROCK_RADIUS := 0.55
 const PLAYER_SPRITE_H := 2.35
 const ROCK_SPRITE_H := 1.55
@@ -101,12 +101,18 @@ var _shake_amount: float = 0.0
 var _shake_dur: float = 0.22
 var _shake_t: float = 0.0
 
-# 手绘场景背景板
-var _backdrop: MeshInstance3D = null          # 挂在相机下的背景大平面
-var _backdrop_mat: StandardMaterial3D = null
-var _backdrop_cache: Dictionary = {}          # 贴图路径 -> Texture2D（加载过一次就缓存）
-var _wall_visuals: Array = []                 # 墙体网格 + 墙顶压边（换背景板时隐藏，碰撞体保留）
-var _backdrop_path_now: String = ""           # 当前显示的背景图路径（空 = 没加载到，退回 3D 地砖+墙体）
+# 3D 场景（手绘贴图 + 真 3D 地板 / 墙体 / 布景）
+var _mural: MeshInstance3D = null             # 远墙手绘墙幕
+var _mural_mat: StandardMaterial3D = null
+var _piece: MeshInstance3D = null             # 宝箱 / 商店 / BOSS 房中央立体布景
+var _piece_mat: StandardMaterial3D = null
+var _tex_cache: Dictionary = {}               # 贴图路径 -> Texture2D（加载过一次就缓存）
+var _floor_mat: StandardMaterial3D = null     # 地砖材质（原 main.tscn 里的）
+var _floor_tile: Texture2D = null             # 原地砖贴图（缺图回退用）
+var _wall_mat: StandardMaterial3D = null
+var _cap_mat: StandardMaterial3D = null
+var _wall_meshes: Array = []                  # 墙体网格 + 墙顶压边
+var _scene_key_now: String = ""               # 当前场景键：大层id:房型键（例 kingdom:battle）
 
 @onready var camera: Camera3D = $Camera
 @onready var sun: DirectionalLight3D = $Sun
@@ -141,9 +147,9 @@ func _ready() -> void:
 
 ## 斜俯视相机（类似《哈迪斯》的倾斜俯视）与主光源
 func _setup_stage() -> void:
-	_cam_base = Vector3(0.0, 16.5, 10.3)
+	_cam_base = Vector3(0.0, 13.63, 16.24)   # 约 40° 倾斜俯视（比原 58° 更接近《哈迪斯》3/4 视角，露出更多 3D 墙面）
 	camera.position = _cam_base
-	camera.rotation_degrees = Vector3(-58.0, 0.0, 0.0)
+	camera.rotation_degrees = Vector3(-40.0, 0.0, 0.0)
 	camera.fov = 46.0
 	camera.current = true
 
@@ -151,86 +157,166 @@ func _setup_stage() -> void:
 	sun.light_energy = 1.15
 	sun.shadow_enabled = true
 
-	_setup_backdrop()
+	_setup_scene3d()
 
 
-## 创建手绘场景背景板：一块挂在相机前 40m 的无光照大平面，始终铺满屏幕、不会被 3D 物体挡住
-func _setup_backdrop() -> void:
-	var q := QuadMesh.new()
-	_backdrop_mat = StandardMaterial3D.new()
-	_backdrop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_backdrop_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	_backdrop_mat.disable_receive_shadows = true
-	_backdrop_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	q.material = _backdrop_mat
-	_backdrop = MeshInstance3D.new()
-	_backdrop.name = "SceneBackdrop"
-	_backdrop.mesh = q
-	_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_backdrop.visible = false
-	camera.add_child(_backdrop)
+## 创建 3D 场景里始终用到的两块手绘平面：远墙幕布 + 房型中央布景（都无光照，保持手绘原色）
+func _setup_scene3d() -> void:
+	_floor_mat = floor_mesh.get_active_material(0) as StandardMaterial3D
+	if _floor_mat != null:
+		_floor_tile = _floor_mat.albedo_texture
+
+	_mural_mat = StandardMaterial3D.new()
+	_mural_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mural_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_mural_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mural_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mural_mat.disable_receive_shadows = true
+	_mural_mat.render_priority = -1   # 远墙幕先画，保证墙前的中央布景/石头/角色压在上面
+	_mural = MeshInstance3D.new()
+	_mural.name = "WallMural"
+	_mural.mesh = QuadMesh.new()
+	_mural.material_override = _mural_mat
+	_mural.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mural.visible = false
+	add_child(_mural)
+
+	_piece_mat = StandardMaterial3D.new()
+	_piece_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_piece_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_piece_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_piece_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_piece_mat.disable_receive_shadows = true
+	_piece_mat.render_priority = 0    # 在墙幕之后画，不会被墙幕盖住
+	_piece = MeshInstance3D.new()
+	_piece.name = "RoomPiece"
+	_piece.mesh = QuadMesh.new()
+	_piece.material_override = _piece_mat
+	_piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_piece.visible = false
+	add_child(_piece)
 
 
-## 房型 → 用哪张背景图（起点房没有单独画，复用战斗房；小 BOSS 房复用大 BOSS 房）
+## 房型 → 场景键（起点房复用战斗房；小 BOSS 房复用大 BOSS 房）
 func backdrop_key_for(room_type: String) -> String:
 	if room_type == Dungeon.TYPE_START:
 		return "battle"
 	return room_type
 
 
-## 某大层 + 某房型对应的背景图路径（例：res://assets/backgrounds/elf_shop.jpg）
-func backdrop_path(theme_id: String, room_type: String) -> String:
-	return "%s%s_%s.jpg" % [BACKDROP_DIR, theme_id, backdrop_key_for(room_type)]
+## 某大层的地面俯视贴图路径（例：res://assets/scenes3d/floor_elf.jpg）
+func floor_path(theme_id: String) -> String:
+	return "%sfloor_%s.jpg" % [SCENE3D_DIR, theme_id]
 
 
-## 切换当前房间的手绘背景（找不到图时自动退回 3D 地砖 + 墙体，不影响游玩）
-func _apply_room_backdrop(theme: Dictionary, room_type: String) -> bool:
-	var path: String = backdrop_path(String(theme["id"]), room_type)
-	var tex: Texture2D = _load_backdrop_tex(path)
-	if tex == null:
-		_set_backdrop_active(false)
-		_backdrop_path_now = ""
-		return false
-	_backdrop_mat.albedo_texture = tex
-	_layout_backdrop(BACKDROP_LAYOUT.get(backdrop_key_for(room_type), BACKDROP_LAYOUT["battle"]))
-	_set_backdrop_active(true)
-	_backdrop_path_now = path
-	return true
+## 某大层的远墙手绘墙幕路径（例：res://assets/scenes3d/wall_elf.png）
+func mural_path(theme_id: String) -> String:
+	return "%swall_%s.png" % [SCENE3D_DIR, theme_id]
 
 
-func _load_backdrop_tex(path: String) -> Texture2D:
-	if _backdrop_cache.has(path):
-		return _backdrop_cache[path]
+## 房型中央布景的键：起点/战斗房没有布景；宝箱/商店/BOSS 房各有一张
+func piece_key_for(room_type: String) -> String:
+	if room_type == Dungeon.TYPE_TREASURE or room_type == Dungeon.TYPE_SHOP or room_type == Dungeon.TYPE_BOSS:
+		return room_type
+	return ""
+
+
+## 某大层 + 某房型的中央布景路径（战斗房返回空串）
+func piece_path(theme_id: String, room_type: String) -> String:
+	var key: String = piece_key_for(room_type)
+	if key == "":
+		return ""
+	return "%s%s_%s.png" % [SCENE3D_DIR, theme_id, key]
+
+
+## 当前房间的场景键：大层 id + 房型键（例 kingdom:battle）
+func scene_key(theme_id: String, room_type: String) -> String:
+	return "%s:%s" % [theme_id, backdrop_key_for(room_type)]
+
+
+func _load_scene_tex(path: String) -> Texture2D:
+	if _tex_cache.has(path):
+		return _tex_cache[path]
 	if not ResourceLoader.exists(path):
 		return null
 	var res = load(path)
 	if res is Texture2D:
-		_backdrop_cache[path] = res
+		_tex_cache[path] = res
 		return res
 	return null
 
 
-## 把 1920×1080 原画按布局参数换算成相机前方的 3D 平面大小与位置
-func _layout_backdrop(layout: Dictionary) -> void:
-	var half_h: float = BACKDROP_DIST * tan(deg_to_rad(camera.fov * 0.5))
-	var mpp: float = (half_h * 2.0) / VIEW_H                  # 屏幕 1 像素 = 相机平面多少米
-	var sc: float = float(layout.get("scale", 1.0))
-	var top_px: float = float(layout.get("top", 0.0))
-	var img_w: float = VIEW_W * sc
-	var img_h: float = VIEW_H * sc
-	var q: QuadMesh = _backdrop.mesh
-	q.size = Vector2(img_w * mpp, img_h * mpp)
-	var center_px: float = top_px + img_h * 0.5             # 原画中心在屏幕上的 y（从顶部算）
-	_backdrop.position = Vector3(0.0, half_h - center_px * mpp, -BACKDROP_DIST)
+## 切换当前房间的 3D 场景：真 3D 地砖换本层俯视贴图、四面墙换本层配色、远墙挂手绘墙幕、
+## 宝箱/商店/BOSS 房在后方摆对应的手绘立体布景（比例按主角 2.35m 校准）
+func _apply_room_backdrop(theme: Dictionary, room_type: String) -> bool:
+	var tid := String(theme["id"])
+	var floor_tex: Texture2D = _load_scene_tex(floor_path(tid))
+	var mural_tex: Texture2D = _load_scene_tex(mural_path(tid))
+	if floor_tex == null or mural_tex == null:
+		_apply_scene_fallback()
+		return false
+	_scene_key_now = scene_key(tid, room_type)
+
+	# 1) 真 3D 地板：俯视手绘地贴（经透视展开，圆形纹章在 3D 地板上保持圆形）
+	if _floor_mat != null:
+		_floor_mat.albedo_texture = floor_tex
+		_floor_mat.albedo_color = Color(1.0, 1.0, 1.0)
+		_floor_mat.uv1_scale = Vector3(1.0, 1.0, 1.0)
+		_floor_mat.roughness = 0.95
+
+	# 2) 四面 3D 墙的配色跟着大层走
+	var pal: Dictionary = THEME_SCENE.get(tid, {})
+	if _wall_mat != null:
+		_wall_mat.albedo_color = Color(String(pal.get("wall", "#1b2438")))
+	if _cap_mat != null:
+		_cap_mat.albedo_color = Color(String(pal.get("cap", "#3a4f7a")))
+
+	# 3) 远墙手绘墙幕（保持原画宽高比，宽 20m 居中）
+	var mh: float = WALL_MURAL_W * float(mural_tex.get_height()) / float(mural_tex.get_width())
+	var mq: QuadMesh = _mural.mesh
+	mq.size = Vector2(WALL_MURAL_W, mh)
+	_mural_mat.albedo_texture = mural_tex
+	_mural.position = Vector3(0.0, mh * 0.5, WALL_MURAL_Z)
+	_mural.visible = true
+
+	# 4) 房型中央布景（宝箱 / 商店摊位 / BOSS 房主视觉），没有或找不到就隐藏
+	var ptex: Texture2D = null
+	var ppath: String = piece_path(tid, room_type)
+	if ppath != "":
+		ptex = _load_scene_tex(ppath)
+	if ptex != null:
+		var ph: float = float(PIECE_HEIGHT.get(String(room_type), 2.3))
+		var pw: float = ph * float(ptex.get_width()) / float(ptex.get_height())
+		var pq: QuadMesh = _piece.mesh
+		pq.size = Vector2(pw, ph)
+		_piece_mat.albedo_texture = ptex
+		# 北边有门时，宝箱/商店布景往旁边挪一点，别被正中门挡住
+		var px := 0.0
+		if _doors.has("N"):
+			if String(room_type) == Dungeon.TYPE_TREASURE:
+				px = -5.2
+			elif String(room_type) == Dungeon.TYPE_SHOP:
+				px = 5.2
+		_piece.position = Vector3(px, ph * 0.5, PIECE_Z)
+		_piece.visible = true
+	else:
+		_piece.visible = false
+	return true
 
 
-## 启用 / 关闭手绘背景：启用时隐藏 3D 地砖和墙体网格（碰撞体还在），关闭时恢复原样
-func _set_backdrop_active(on: bool) -> void:
-	_backdrop.visible = on
-	floor_mesh.visible = not on
-	for v in _wall_visuals:
-		if is_instance_valid(v):
-			v.visible = not on
+## 找不到场景素材时退回最初的 3D 深蓝地砖 + 纯色墙（不影响游玩）
+func _apply_scene_fallback() -> void:
+	if _floor_mat != null:
+		_floor_mat.albedo_texture = _floor_tile
+		_floor_mat.uv1_scale = FLOOR_UV_REPEAT
+		_floor_mat.albedo_color = Color(1.0, 1.0, 1.0)
+	if _wall_mat != null:
+		_wall_mat.albedo_color = Color("#1b2438")
+	if _cap_mat != null:
+		_cap_mat.albedo_color = Color("#3a4f7a")
+	_mural.visible = false
+	_piece.visible = false
+	_scene_key_now = ""
 
 
 ## 镜头震动：被击中 / 大招 / 格挡时调用，amount 为最大偏移（米）
@@ -313,7 +399,7 @@ func _show_weapon_select() -> void:
 	hud.set_coins(0)
 	hud.set_prompt("")
 	hud.set_map(null, Vector2i.ZERO)
-	# 开局五选一武器时垫一张王国战斗房的场景图当背景
+	# 开局五选一武器时垫上王国战斗房的 3D 场景（地贴/墙幕/墙色）
 	_apply_room_backdrop(WorldData.theme_of(1), Dungeon.TYPE_BATTLE)
 	hud.show_weapon_select(Weapons.list_for_select())
 
@@ -401,12 +487,7 @@ func _build_floor() -> void:
 	var sub: int = WorldData.subfloor_of(floor_num)
 	hud.set_stage("%s · 小层 %d/%d（总第 %d 层）" % [theme["name"], sub, WorldData.SUBFLOORS_PER_LAYER, floor_num])
 
-	# 地面色调跟着大层主题走（偏亮一点，乘在地砖贴图上）
-	var mat = floor_mesh.get_active_material(0)
-	if mat is StandardMaterial3D:
-		var tc: Color = theme["tint"]
-		(mat as StandardMaterial3D).albedo_color = Color(tc.r * 0.62 + 0.38, tc.g * 0.62 + 0.38, tc.b * 0.62 + 0.38)
-
+	# 地面不再是纯色地砖，改由 _enter_room → _apply_room_backdrop 按大层换俯视手绘地贴
 	_enter_room(dungeon.start_cell, "")
 
 
@@ -436,11 +517,10 @@ func _enter_room(cell: Vector2i, from_dir: String) -> void:
 	var theme: Dictionary = WorldData.theme_of(floor_num)
 	var rtype: String = room["type"]
 
-	# 换上手绘场景背景（按 大层 + 房型：战斗 / 宝箱 / 商店 / 最终BOSS）
-	_apply_room_backdrop(theme, rtype)
-
-	# 先放门（清空后真的能走），再放房间内容
+	# 先放门（清空后真的能走），再换 3D 场景（这样北门存在时能把中央布景挪到旁边不挡门）
 	_build_doors()
+	# 换上手绘 3D 场景（按 大层 + 房型换地贴 / 墙幕 / 墙色 / 中央布景）
+	_apply_room_backdrop(theme, rtype)
 
 	match rtype:
 		Dungeon.TYPE_START:
@@ -1188,22 +1268,25 @@ func _build_walls() -> void:
 	var hz := ARENA.size.y * 0.5 + t * 0.5
 	var full_w := ARENA.size.x + t * 2.0
 	var full_d := ARENA.size.y + t * 2.0
+	# 四面墙 [位置, 碰撞体尺寸, 可见网格高度]：
+# 远墙和左右墙加高形成封闭房间；近端（南）墙只留一圈矮边（剖切墙，像《哈迪斯》那样不挡镜头），碰撞体仍是全高
 	var specs := [
-		[Vector3(0.0, 0.0, -hz), Vector3(full_w, h, t)],   # 远端墙
-		[Vector3(0.0, 0.0, hz), Vector3(full_w, h, t)],    # 近端墙
-		[Vector3(-hx, 0.0, 0.0), Vector3(t, h, full_d)],   # 左墙
-		[Vector3(hx, 0.0, 0.0), Vector3(t, h, full_d)],    # 右墙
+		[Vector3(0.0, 0.0, -hz), Vector3(full_w, h, t), h],       # 远端墙（高）
+		[Vector3(0.0, 0.0, hz), Vector3(full_w, h, t), 0.35],     # 近端墙（剖切矮边）
+		[Vector3(-hx, 0.0, 0.0), Vector3(t, h, full_d), h],       # 左墙（高）
+		[Vector3(hx, 0.0, 0.0), Vector3(t, h, full_d), h],        # 右墙（高）
 	]
-	var wall_mat := StandardMaterial3D.new()
-	wall_mat.albedo_color = Color("#1b2438")
-	wall_mat.roughness = 0.9
-	var cap_mat := StandardMaterial3D.new()
-	cap_mat.albedo_color = Color("#3a4f7a")
-	cap_mat.roughness = 0.7
+	_wall_mat = StandardMaterial3D.new()
+	_wall_mat.albedo_color = Color("#1b2438")
+	_wall_mat.roughness = 0.9
+	_cap_mat = StandardMaterial3D.new()
+	_cap_mat.albedo_color = Color("#3a4f7a")
+	_cap_mat.roughness = 0.7
 
 	for spec in specs:
 		var center: Vector3 = spec[0]
 		var size: Vector3 = spec[1]
+		var vis_h: float = float(spec[2])   # 可见网格高度（碰撞体始终是全高 h）
 
 		var body := StaticBody3D.new()
 		body.collision_layer = 1
@@ -1220,22 +1303,24 @@ func _build_walls() -> void:
 
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = size
+		bm.size = Vector3(size.x, vis_h, size.z)
 		mi.mesh = bm
-		mi.position = Vector3(0.0, h * 0.5, 0.0)
-		mi.material_override = wall_mat
+		mi.position = Vector3(0.0, vis_h * 0.5, 0.0)
+		mi.material_override = _wall_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		body.add_child(mi)
-		_wall_visuals.append(mi)
+		_wall_meshes.append(mi)
 
 		# 墙顶压一条更亮的边，斜俯视下边界更清楚
 		var cap := MeshInstance3D.new()
 		var cm := BoxMesh.new()
 		cm.size = Vector3(size.x + 0.06, 0.14, size.z + 0.06)
 		cap.mesh = cm
-		cap.position = Vector3(0.0, h + 0.07, 0.0)
-		cap.material_override = cap_mat
+		cap.position = Vector3(0.0, vis_h + 0.07, 0.0)
+		cap.material_override = _cap_mat
+		cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		body.add_child(cap)
-		_wall_visuals.append(cap)
+		_wall_meshes.append(cap)
 
 		walls.add_child(body)
 
