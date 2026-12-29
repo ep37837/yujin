@@ -1,5 +1,6 @@
 extends SceneTree
-## 开发自检脚本（B 版 · 2.5D）：自动启动游戏、走一遍「武器选择 → 战斗 → 大招 → 三选一 → Boss」并截图，保存到系统临时目录。
+## 开发自检脚本（C 版 · 2.5D 关卡）：自动启动游戏并走一遍「武器选择 → 战斗房（清怪/大招/开门）→ 宝箱房 →
+## 商店房 → 大BOSS 房 → 三选一强化 → 通关结算」并截图，保存到系统临时目录。
 ## 用法（项目根目录下）：
 ##   godot --path . -s res://tools/screenshot.gd
 
@@ -7,10 +8,17 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
-func _shot(main, out_dir: String, file_name: String, label: String) -> void:
+func _shot(out_dir: String, file_name: String, label: String) -> void:
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(out_dir.path_join(file_name))
 	print("SHOT %s -> %s" % [label, out_dir.path_join(file_name)])
+
+
+func _find_cell(dungeon, type_name: String) -> Vector2i:
+	for c in dungeon.rooms.keys():
+		if dungeon.rooms[c]["type"] == type_name:
+			return c
+	return Vector2i(999, 999)
 
 
 func _run() -> void:
@@ -23,15 +31,21 @@ func _run() -> void:
 	var out_dir: String = OS.get_environment("TEMP")
 
 	# ① 开局五选一武器面板
-	await _shot(main, out_dir, "ember_weapon_select.png", "weapon_select")
+	await _shot(out_dir, "ember_weapon_select.png", "weapon_select")
 
-	# ② 选择祖传宝剑，进入第 1 层
+	# ② 选择祖传宝剑 → 第 1 小层起点房（门 + 小地图）
 	main._on_weapon_chosen("sword")
-	for i in 40:
+	for i in 30:
 		await process_frame
-	var player = main.player
+	await _shot(out_dir, "ember_room_start.png", "room_start")
 
-	# 把最近的敌人拉到面前，朝它挥一刀并截下「挥砍 + 伤害飘字」的画面
+	# ③ 战斗房：朝冲过来的敌人挥一刀（伤害飘字）+ 大招「剑阵」
+	var player = main.player
+	player._invuln = 999.0
+	var bcell: Vector2i = _find_cell(main.dungeon, "battle")
+	main._enter_room(bcell, "N")
+	for i in 50:
+		await physics_frame
 	var nearest = null
 	var best := 1e9
 	for e in get_nodes_in_group("enemies"):
@@ -45,6 +59,7 @@ func _run() -> void:
 		dir = dir.normalized() if dir.length() > 0.05 else Vector3.RIGHT
 		nearest.global_position = player.global_position + dir * 1.35
 		nearest.speed = 0.0
+		nearest._attack_cd = 9999.0
 		nearest._knock = Vector3.ZERO
 		player.debug_aim = dir
 		await physics_frame
@@ -53,10 +68,10 @@ func _run() -> void:
 		for i in 3:
 			await physics_frame
 		player.debug_aim = null
-	await _shot(main, out_dir, "ember_battle.png", "battle")
+	await _shot(out_dir, "ember_battle.png", "battle")
 
-	# ③ 大招「剑阵」：能量充满后原地释放
-	for i in 30:
+	# 大招
+	for i in 20:
 		await physics_frame
 	player.energy = player.MAX_ENERGY
 	player.debug_aim = Vector3.RIGHT
@@ -64,23 +79,64 @@ func _run() -> void:
 	for i in 5:
 		await physics_frame
 	player.debug_aim = null
-	await _shot(main, out_dir, "ember_ult.png", "ult")
+	await _shot(out_dir, "ember_ult.png", "ult")
 
-	# ④ 三选一强化面板（要等 0.45 秒计时器结束才出现）
-	main._open_reward()
+	# ④ 清空战斗房：门变「可通行」，金币飘字
+	for e in get_nodes_in_group("enemies"):
+		e.take_damage(999999.0)
+	for i in 10:
+		await physics_frame
+	await _shot(out_dir, "ember_room_clear.png", "room_clear")
+
+	# ⑤ 宝箱房
+	var tcell: Vector2i = _find_cell(main.dungeon, "treasure")
+	main._enter_room(tcell, "N")
+	for i in 12:
+		await physics_frame
+	await _shot(out_dir, "ember_treasure.png", "treasure")
+
+	# ⑥ 商店房
+	var scell: Vector2i = _find_cell(main.dungeon, "shop")
+	main._enter_room(scell, "N")
+	for i in 12:
+		await physics_frame
+	await _shot(out_dir, "ember_shop.png", "shop")
+
+	# ⑦ 第 3 小层：大BOSS 房
+	main.floor_num = 3
+	main._build_floor()
+	for i in 5:
+		await physics_frame
+	main._enter_room(main.dungeon.boss_cell, "N")
+	for i in 45:
+		await physics_frame
+	await _shot(out_dir, "ember_boss.png", "boss")
+
+	# ⑧ 击败大BOSS → 三选一强化面板
+	for e in get_nodes_in_group("enemies"):
+		e.take_damage(99999999.0)
 	await create_timer(0.8).timeout
 	for i in 4:
 		await process_frame
-	await _shot(main, out_dir, "ember_reward.png", "reward")
-
-	# ⑤ 第 5 层 Boss 战画面
-	main.hud.hide_reward()
-	main.state = main.State.PLAYING
-	main.floor_num = 5
-	main._build_floor()
-	main.hud.set_floor(5)
-	for i in 85:
+	await _shot(out_dir, "ember_reward.png", "reward")
+	main._on_reward_chosen(0)
+	for i in 4:
 		await process_frame
-	await _shot(main, out_dir, "ember_boss.png", "boss")
+
+	# ⑨ 第 15 层最终大BOSS → 通关结算面板
+	main.floor_num = 15   # 15 层 = 第 5 大层（魔王城）第 3 小层
+	main._build_floor()
+	for i in 5:
+		await physics_frame
+	main._enter_room(main.dungeon.boss_cell, "N")
+	for i in 10:
+		await physics_frame
+	for e in get_nodes_in_group("enemies"):
+		e.take_damage(999999999.0)
+	await create_timer(0.8).timeout
+	main._on_reward_chosen(0)
+	for i in 6:
+		await process_frame
+	await _shot(out_dir, "ember_victory.png", "victory")
 
 	quit()

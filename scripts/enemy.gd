@@ -31,6 +31,10 @@ var projectile_damage: float = 0.0
 var radius: float = 0.45
 var sprite_height: float = 1.45
 var is_boss: bool = false
+var is_miniboss: bool = false                   # 小 BOSS（每小层末尾 BOSS 房，精英强化）
+var is_big_boss: bool = false                   # 大 BOSS（每大层第 3 小层末尾 BOSS 房）
+var display_name: String = ""                   # 显示名（BOSS 用，普通怪为空）
+var tint: Color = Color.WHITE                   # 主题染色（乘在精灵颜色上）
 var projectile_parent: Node = null            # 弹幕生成到哪里（由 main 赋值）
 
 var sprite: Sprite3D
@@ -58,7 +62,8 @@ var _time: float = 0.0
 var _wobble_seed: float = 0.0
 
 
-func setup(kind_: int, floor_num: int) -> void:
+## opts（可空）：{"tint": Color 主题染色, "elite": true 小BOSS, "big_boss": true 大BOSS, "name": String 显示名}
+func setup(kind_: int, floor_num: int, opts: Dictionary = {}) -> void:
 	sprite = get_node("Sprite")
 	collision = get_node("Collision")
 	shadow = get_node("Shadow")
@@ -109,6 +114,26 @@ func setup(kind_: int, floor_num: int) -> void:
 			sprite_height = 3.5
 			is_boss = true
 			sprite.texture = TEX_BOSS
+
+	# ---------- 主题染色 / 小BOSS / 大BOSS 强化 ----------
+	tint = opts.get("tint", Color.WHITE)
+	display_name = String(opts.get("name", ""))
+	if opts.get("elite", false):
+		is_miniboss = true
+		max_hp *= 2.6
+		contact_damage *= 1.25
+		projectile_damage *= 1.25
+		speed *= 1.05
+		radius *= 1.2
+		sprite_height *= 1.25
+	if opts.get("big_boss", false):
+		is_boss = true
+		is_big_boss = true
+		max_hp *= 2.4
+		contact_damage *= 1.35
+		projectile_damage *= 1.35
+		radius *= 1.25
+		sprite_height *= 1.2
 
 	hp = max_hp
 
@@ -401,20 +426,20 @@ func _damage_player(player, dmg: float) -> void:
 
 
 func _update_visual() -> void:
+	# c 表示当前状态的颜色（白 = 正常，闪白 / 红蓝脉冲 / 后摇灰），最后乘上主题染色 tint
+	var c := Color.WHITE
 	if _flash > 0.0:
-		sprite.modulate = Color(3.0, 3.0, 3.0)
-		return
-	if state == State.WINDUP:
-		var c := _color_of(attack_color)
+		c = Color(3.0, 3.0, 3.0)
+	elif state == State.WINDUP:
+		var cc := _color_of(attack_color)
 		var pulse: float = 0.55 + 0.45 * absf(sin(_time * 18.0))
-		sprite.modulate = Color(c.r * 2.4 * pulse + 0.15, c.g * 2.4 * pulse + 0.15, c.b * 2.4 * pulse + 0.15)
+		c = Color(cc.r * 2.4 * pulse + 0.15, cc.g * 2.4 * pulse + 0.15, cc.b * 2.4 * pulse + 0.15)
 	elif state == State.STRIKE:
 		var c2 := _color_of(attack_color)
-		sprite.modulate = Color(c2.r * 1.7 + 0.2, c2.g * 1.7 + 0.2, c2.b * 1.7 + 0.2)
+		c = Color(c2.r * 1.7 + 0.2, c2.g * 1.7 + 0.2, c2.b * 1.7 + 0.2)
 	elif state == State.RECOVER:
-		sprite.modulate = Color(0.8, 0.8, 0.86)
-	else:
-		sprite.modulate = Color.WHITE
+		c = Color(0.8, 0.8, 0.86)
+	sprite.modulate = Color(tint.r * c.r, tint.g * c.g, tint.b * c.b, sprite.modulate.a)
 
 
 func _spawn_projectile(dir: Vector3) -> void:

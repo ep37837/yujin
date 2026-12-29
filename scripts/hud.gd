@@ -6,7 +6,10 @@ signal reward_chosen(index: int)
 signal restart_requested
 signal weapon_chosen(id: String)
 
+const MinimapScript := preload("res://scripts/minimap.gd")
+
 var _root: Control
+var _font: SystemFont
 var _hp_bar: ProgressBar
 var _hp_label: Label
 var _mp_bar: ProgressBar
@@ -16,6 +19,9 @@ var _energy_label: Label
 var _floor_label: Label
 var _enemies_label: Label
 var _kills_label: Label
+var _coins_label: Label
+var _prompt_label: Label
+var _minimap: Control
 var _dash_label: Label
 var _guard_label: Label
 var _weapon_label: Label
@@ -27,6 +33,7 @@ var _reward_layer: ColorRect
 var _reward_box: VBoxContainer
 
 var _over_layer: ColorRect
+var _over_title: Label
 var _over_stats: Label
 
 var _dash_ready: bool = true
@@ -45,6 +52,7 @@ func _ready() -> void:
 	var ui_theme := Theme.new()
 	ui_theme.default_font = font
 	ui_theme.default_font_size = 20
+	_font = font
 
 	_root = Control.new()
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -119,14 +127,39 @@ func _build_status_bar() -> void:
 	_enemies_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.45))
 	_root.add_child(_enemies_label)
 
-	# 右上角：击杀数
+	# 右上角：击杀数 / 金币 / 小地图
 	_kills_label = Label.new()
-	_kills_label.position = Vector2(1010, 20)
+	_kills_label.position = Vector2(1010, 14)
 	_kills_label.size = Vector2(230, 30)
 	_kills_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_kills_label.add_theme_font_size_override("font_size", 21)
 	_kills_label.text = "击杀：0"
 	_root.add_child(_kills_label)
+
+	_coins_label = Label.new()
+	_coins_label.position = Vector2(1010, 44)
+	_coins_label.size = Vector2(230, 28)
+	_coins_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_coins_label.add_theme_font_size_override("font_size", 20)
+	_coins_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+	_coins_label.text = "金币：0"
+	_root.add_child(_coins_label)
+
+	_minimap = MinimapScript.new()
+	_minimap.position = Vector2(1020, 78)
+	_minimap.size = Vector2(236, 168)
+	_minimap.font = _font
+	_root.add_child(_minimap)
+
+	# 顶部中间偏下：当前房间提示（房门是否封锁 / 商店提示等）
+	_prompt_label = Label.new()
+	_prompt_label.position = Vector2(330, 80)
+	_prompt_label.size = Vector2(620, 28)
+	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_prompt_label.add_theme_font_size_override("font_size", 18)
+	_prompt_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.55))
+	_prompt_label.text = ""
+	_root.add_child(_prompt_label)
 
 	# 左下：武器 / 招式信息
 	_weapon_label = Label.new()
@@ -266,6 +299,7 @@ func _build_gameover_panel() -> void:
 
 	var title := Label.new()
 	title.text = "你倒下了"
+	_over_title = title
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 56)
 	title.add_theme_color_override("font_color", Color(1.0, 0.5, 0.5))
@@ -348,12 +382,38 @@ func set_floor(n: int) -> void:
 	_floor_label.text = "第 %d 层" % n
 
 
+## 顶部层数标题，例如「王国 · 小层 1/3（总第 1 层）」
+func set_stage(text: String) -> void:
+	_floor_label.text = text
+
+
 func set_enemies(n: int) -> void:
 	_enemies_label.text = "剩余敌人：%d" % n
 
 
+## 直接设置敌人名（BOSS 房显示「小BOSS：xxx / 大BOSS：xxx」）
+func set_enemies_text(text: String) -> void:
+	_enemies_label.text = text
+
+
 func set_kills(n: int) -> void:
 	_kills_label.text = "击杀：%d" % n
+
+
+func set_coins(n: int) -> void:
+	_coins_label.text = "金币：%d" % n
+
+
+## 顶部中间的房间提示（清空敌人 / 门已开 / 商店提示）
+func set_prompt(text: String) -> void:
+	if _prompt_label != null:
+		_prompt_label.text = text
+
+
+## 刷新右上角小地图
+func set_map(dungeon, current_cell: Vector2i) -> void:
+	if _minimap != null:
+		_minimap.setup(dungeon, current_cell)
 
 
 ## 把当前武器的招式信息显示在左下角
@@ -419,8 +479,18 @@ func hide_reward() -> void:
 	_reward_layer.visible = false
 
 
-func show_game_over(floor_num: int, kills: int) -> void:
-	_over_stats.text = "到达第 %d 层   ·   击杀 %d 个敌人" % [floor_num, kills]
+func show_game_over(floor_num: int, kills: int, coins: int = 0) -> void:
+	_over_title.text = "你倒下了"
+	_over_title.add_theme_color_override("font_color", Color(1.0, 0.5, 0.5))
+	_over_stats.text = "到达第 %d 层   ·   击杀 %d 个敌人   ·   金币 %d" % [floor_num, kills, coins]
+	_over_layer.visible = true
+
+
+## 通关结算（打败第 5 大层大 BOSS 并选完奖励后）
+func show_victory(floor_num: int, kills: int, coins: int = 0) -> void:
+	_over_title.text = "通关！余烬不灭"
+	_over_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.4))
+	_over_stats.text = "击破全部 %d 层   ·   总击杀 %d 个敌人   ·   金币 %d" % [floor_num, kills, coins]
 	_over_layer.visible = true
 
 

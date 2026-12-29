@@ -1,7 +1,7 @@
 # 余烬
 
 一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），角色与怪物用朝向相机的 `Sprite3D` 精灵，移动与战斗判定都在 XZ 水平面上进行。
-玩法循环：开局五选一武器 → 清空一个房间 → 三选一强化 → 进入更难的下一层，每 5 层是 Boss 层，死亡后本局结束、回到武器选择重新开始。
+一局流程：开局五选一武器 → 每个「小层」是一张以撒式网格房间地图（5~8 间房，右上角小地图）→ 清空战斗房开门、逛商店/宝箱房 → 打到最深处 BOSS 房 → 三选一强化 → 下一小层；每 3 个小层进入下一个大层，5 个大层依次为王国、精灵之森、矮人国、女巫谷、魔王城，打完魔王城大 BOSS 即通关。
 
 ![战斗画面](docs/screenshots/battle.png)
 
@@ -21,12 +21,55 @@
 | 防御 | 按住 `L` | 移速降低，**只能挡蓝光攻击**，挡下后进入「防反」 |
 | 大招 | `U`（能量满 100 时可用） | 清空能量，释放武器专属大招 |
 | 闪避 | `空格` | 带无敌帧，可躲红光 / 蓝光，但没有收益 |
+| 过门 | 走到发光的石门前 | 房间清空（或本来没怪）才能通过；站在门边自动切到相邻房间 |
+| 拾取 / 购买 | 走近宝箱结晶 / 商店商品 | 宝箱结晶自动拾取；商店金币够就自动购买 |
 | 选择武器 / 强化 | 鼠标点击卡片，或按 `1 ~ 5` / `1 ~ 3` | |
-| 死亡后重新开始 | 点击按钮，或按 `R` | 回到开局五选一武器 |
+| 死亡 / 通关后重新开始 | 点击按钮，或按 `R` | 回到开局五选一武器 |
 
 已预留输入映射（后续系统接入）：交互 `E`、暂停 `Esc`。
 
 ## 已实现的肉鸽要素
+
+### 关卡结构（C 部分）
+
+- **世界配置表**（`scripts/world_data.gd`）：**5 个大层 × 每个大层 3 个小层 = 15 层**；每个大层有自己的色调、敌人池、小 BOSS、大 BOSS 与对应武器提示；每个小层 5~8 间房。大层名称与顺序只是暂定，以后往 `THEMES` 追加就会自动多出新大层。
+
+| 大层 | 层号（总第几层） | 普通房敌人池 | 小 BOSS（第 1、2 小层） | 大 BOSS（第 3 小层） | 对应武器 |
+|---|---|---|---|---|---|
+| 王国 | 1~3 | 史莱姆、蝙蝠、蛮兽 | 史莱姆王 | 王国 · 堕落骑士 | 祖传宝剑（开局自带） |
+| 精灵之森 | 4~6 | 蝙蝠、法师、史莱姆 | 森林祭司 | 腐化古树妖 | 精灵长弓（对应层获取） |
+| 矮人国 | 7~9 | 蛮兽、史莱姆、蝙蝠 | 矮人守卫长 | 熔炉巨像 | 矮人重锤（对应层获取） |
+| 女巫谷 | 10~12 | 法师、蝙蝠、史莱姆 | 女巫学徒 | 女巫女王 | 女巫法杖（对应层获取） |
+| 魔王城 | 13~15 | 蛮兽、法师、蝙蝠 | 魔王近卫 | 魔王 · 烬灭之主 | —— |
+
+- **房间地图（以撒式）**（`scripts/dungeon.gd`）：每个小层用「随机游走」在网格上生成 5~8 间连通的房间，保证有 起点房 / BOSS 房（离起点最远的尽头）/ 商店房 / 宝箱房 / 若干战斗房；相邻关系双向可通行。
+- **房间切换**：四面墙各有「石门 + 地面光环 + 文字」。
+  - 起点、商店、宝箱房：门从一开始就是金色「可通行」。
+  - 战斗房 / BOSS 房：未清空时门变暗红「已封锁」且不能通过；清空敌人后立即变金「可通行」。
+  - 清空的房间里走到门边（1.25 米内）就切到相邻房间，玩家出现在新房间对面门的内侧。
+- **小地图**（右上角，`scripts/minimap.gd` 自绘）：以当前房间为中心；**已去过的房间**亮色显示（已清空偏蓝、未清空偏暗红），**与已去过房间相邻的未探索房间**显示为灰色轮廓，当前房间金色粗边框；标记：`S` 起点、`B` BOSS 房（红）、`$` 商店（金）、`T` 宝箱（青）。
+- **房间类型与奖励**：
+  - 战斗房：随机岩石 + 本主题敌人池（数量随大层增加），每杀一只掉金币。
+  - 宝箱房：中央「余烬结晶」，走近拾取 +15 金币。
+  - 商店房：三件商品——治疗药水（12 金，回 30 血）、锋利剑刃（18 金，攻击 +3）、强健体魄（15 金，最大生命 +25），走近且金币足够自动购买，金币不足会提示。
+  - BOSS 房：第 1、2 小层是小 BOSS（精英：血量 ×2.6、体型更大、名字挂在头顶），第 3 小层是大 BOSS（血量 ×2.4、体型更大）；击败后弹出三选一强化，选完进入下一小层；第 15 层大 BOSS 被击败并选完强化后进入 **通关结算**。
+- **BOSS 房流程**：`floor_num` 为全局层号 1~15，`WorldData.theme_of(floor_num)` 取主题，`WorldData.subfloor_of(floor_num)` 取小层；`_on_reward_chosen()` 里 `floor_num += 1 → _build_floor()`。
+
+| 起点房（金色门 + 小地图） | 战斗房（门已封锁） |
+|---|---|
+| ![起点房](docs/screenshots/room_start.png) | ![战斗房](docs/screenshots/battle.png) |
+
+| 清空后开门 + 掉金币 | 商店房 |
+|---|---|
+| ![清场](docs/screenshots/room_clear.png) | ![商店房](docs/screenshots/shop.png) |
+
+| 宝箱房 | 大BOSS 房（第 3 小层） |
+|---|---|
+| ![宝箱房](docs/screenshots/treasure.png) | ![大BOSS](docs/screenshots/boss.png) |
+
+| 三选一强化 | 通关结算 |
+|---|---|
+| ![强化](docs/screenshots/reward.png) | ![通关](docs/screenshots/victory.png) |
 
 ### 战斗系统（B 部分）
 
@@ -51,26 +94,16 @@
 | 蝙蝠 | 音波弹 | 俯冲 |
 | 法师 | 奥术弹 | 暗影连弹（3 发） |
 | 蛮兽 | 横扫 | 跳砸 |
-| Boss | 星陨弹幕（5 发） | 暗影冲锋 |
+| Boss（小/大 BOSS 原型） | 星陨弹幕（5 发） | 暗影冲锋 |
 
+- **敌人扩充**：同一套 5 种敌人精灵通过 `enemy.gd :: setup(kind, floor_num, opts)` 的主题染色（`tint`）、精英（`elite` 小 BOSS）、大 BOSS（`big_boss`）与 `display_name` 组成每个大层的敌人阵容；BOSS 头顶会挂名字标签。
 - **打击反馈**：伤害飘字（`Label3D`，防反为金色大字并带「防反」字样）、镜头震动（命中 / 大招 / 格挡）、格挡火花（蓝色光环 + 飘字）、大招范围圆环 + 剑光、受击闪白、击退、闪避残影。
 
-### 2.5D 与流程（A 部分）
+### 2.5D 与底层（A 部分）
 
 - **2.5D 场景（路线 A）**：`Node3D` 主场景、`PlaneMesh` 地板（地砖贴图平铺）、四周 3D 墙体、方向光 + 环境光、`Camera3D` 斜俯视（y=16.5、z=10.3，俯角 58°，FOV 46）。
-- **随机房间**：每层随机摆放岩石障碍（2~9 个），随机刷怪位置，楼层底色微调。
-- **随机敌人组合**：按层数解锁并加权抽取敌人；每 5 层刷 Boss 层（Boss + 若干史莱姆）。
-- **层数成长**：敌方血量 ×(1+0.22/层)、伤害 ×(1+0.10/层)，敌人数量随层数增加。
 - **三选一强化**（8 种，见 `scripts/upgrades.gd`）：攻击力、攻速、最大生命、移速、攻击范围、吸血、闪避冷却、回血。
-- **死亡结算 + 重开**：显示到达层数与击杀数，重开后回到武器选择、属性全部重置（单局制，局外成长在后续改造里做）。
-
-| 开局五选一武器 | 大招「剑阵」 |
-|---|---|
-| ![武器选择](docs/screenshots/weapon_select.png) | ![大招](docs/screenshots/ult.png) |
-
-| 三选一强化 | Boss 层 |
-|---|---|
-| ![强化](docs/screenshots/reward.png) | ![Boss](docs/screenshots/boss.png) |
+- **死亡结算**：显示到达层数、击杀数与金币，重开后回到武器选择、属性全部重置（单局制，局外成长在后续改造里做）。
 
 ## 目录结构
 
@@ -88,20 +121,23 @@
 │   ├── aoe_burst.tscn     # 圆形范围伤害（大招 / 砸地 / 箭雨，Area3D）
 │   └── projectile.tscn    # 敌人弹幕（Area3D，红/蓝两色）
 ├── scripts/               # 脚本
-│   ├── main.gd            # 主流程 + 相机/灯光/屏震 + 墙体/岩石生成 + 武器选择/大招/范围伤害分发 + 命中反馈
+│   ├── main.gd            # 主流程：状态机、房间切换/门、房间内容(怪/宝箱/商店/BOSS)、普攻/大招分发、飘字/屏震
+│   ├── world_data.gd      # 世界配置表：5 大层主题(敌人池/小BOSS/大BOSS/色调/对应武器)、3 小层、5~8 房、总层数
+│   ├── dungeon.gd         # 小层房间地图生成（随机游走 5~8 房，起点/BOSS/商店/宝箱，相邻关系）
+│   ├── minimap.gd         # 右上角小地图（Control 自绘）
 │   ├── weapons.gd         # 武器数据表（5 把武器的数值、特攻、大招、解锁状态）
 │   ├── player.gd          # 玩家：移动/瞄准/普攻/特攻/大招/闪避/防御/防反/受伤
-│   ├── enemy.gd           # 敌人：数值配置 + 追击 AI + 蓄力→红蓝闪光→出招 状态机
+│   ├── enemy.gd           # 敌人：数值配置 + 主题染色/小BOSS/大BOSS + 追击 AI + 蓄力红蓝状态机
 │   ├── slash.gd           # 近战挥砍命中结算（回调攒能量 / 吸血 / 命中反馈）
 │   ├── player_projectile.gd   # 玩家投射物飞行、追踪、穿透、命中
 │   ├── aoe_burst.gd       # 圆形范围延迟结算
 │   ├── projectile.gd      # 敌人弹幕飞行与命中（带红/蓝颜色）
-│   ├── fx.gd              # 通用特效/反馈：伤害飘字、贴地圆环、挥砍弧光、屏震
-│   ├── hud.gd             # 界面：血/蓝/能量三条、武器信息、防御状态、武器选择/强化/结算面板
+│   ├── fx.gd              # 通用特效/反馈：伤害飘字、贴地圆环、挥砍弧光、屏震、共用中文字体
+│   ├── hud.gd             # 界面：血/蓝/能量三条、武器信息、层数标题、金币、房间提示、小地图、武器选择/强化/结算面板
 │   └── upgrades.gd        # 强化池数据 + 抽取 + 应用效果
 ├── assets/sprites/        # 精灵贴图（透明 PNG）
 ├── tools/                 # 开发自检脚本
-│   ├── flow_test.gd       # 无头流程自检（70 项断言）
+│   ├── flow_test.gd       # 无头流程自检（99 项断言）
 │   └── screenshot.gd      # 自动跑一段并截图到系统临时目录
 └── docs/screenshots/      # 本项目自带截图
 ```
@@ -109,7 +145,8 @@
 ## 坐标与单位约定
 
 - 世界单位是「米」，原 2D 的 **40 像素 = 1 米**（例如移速 230 像素/秒 → 5.75 米/秒）。
-- 地面是 y = 0 的平面，可活动区域 `ARENA = Rect2(-14, -7.5, 28, 15)`（x 对应世界 X，y 对应世界 Z）。
+- 地面是 y = 0 的平面，可活动区域 `ARENA = Rect2(-14, -7.5, 28, 15)`（x 对应世界 X，y 对应世界 Z）；每个房间都是同样大小的竞技场。
+- 四面门位置 `DOOR_POS`（N=-Z 墙、S=+Z 墙、W=-X 墙、E=+X 墙），从某方向的门进入新房间后的站位 `DOOR_ENTER_POS`。
 - 3D 里绕 Y 轴朝向换算：`yaw = atan2(-dir.z, dir.x)`，对应局部 +X 为前方。
 - 碰撞层：1 = 墙/岩石（值 1），2 = 玩家（值 2），3 = 敌人（值 4），4 = 挥砍（值 8），5 = 弹幕（值 16）。
 
@@ -117,23 +154,26 @@
 
 | 文件 | 负责什么 | 常改的地方 |
 |---|---|---|
-| `scripts/main.gd` | 状态机 `WEAPON_SELECT / PLAYING / REWARD / GAME_OVER`；相机与灯光、镜头震动；墙体/岩石/敌人生成；把玩家的普攻、特攻、大招翻译成判定节点并做飘字/屏震 | `ARENA`、`_enemy_list_for_floor()` 刷怪表、`_on_ultimate_requested()` 五把武器的大招演出 |
+| `scripts/main.gd` | 状态机 `WEAPON_SELECT / PLAYING / REWARD / GAME_OVER`；房间进入 `_enter_room()` 与门 `_build_doors()/_update_doors()`；房间内容 `_spawn_room_enemies()/_spawn_boss()/_spawn_treasure()/_spawn_shop_items()`；普攻/特攻/大招分发；结算 | `DOOR_POS/DOOR_ENTER_POS`、`SHOP_OFFERS` 商品表、`_on_ultimate_requested()`、`_physics_process()` 的门与交互判定 |
+| `scripts/world_data.gd` | 5 个大层主题：色调 `tint`、敌人池 `pool`、小 BOSS `miniboss`、大 BOSS `boss`、对应武器 `weapon`；`SUBFLOORS_PER_LAYER=3`、`ROOMS_MIN/MAX=5/8` | 改层名/顺序/敌人池/加新大层都改 `THEMES` |
+| `scripts/dungeon.gd` | 每个小层的房间地图：随机游走生成、最远房做 BOSS 房、随机商店/宝箱房、`neighbors()/room_at()` | `MAX_COL/MAX_ROW` 地图范围、`generate()` 的类型分配 |
+| `scripts/minimap.gd` | 小地图自绘：已去过 / 相邻未探索 / 当前房间 / BOSS·商店·宝箱·起点标记 | `CELL/GAP` 格子大小、`_draw()` 里的颜色 |
+| `scripts/enemy.gd` | `setup(kind, floor_num, opts)`；`opts`: `tint` 主题染色、`elite` 小BOSS、`big_boss` 大BOSS、`name` 显示名；`_attack_table()` 红/蓝两招；状态机主循环 | `_attack_table()`、`setup()` 里的精英/大BOSS 倍率 |
 | `scripts/weapons.gd` | 5 把武器的伤害/攻速/移速/特攻/大招数值与解锁列表 | `DATA` 里改数值；`unlocked` 是已解锁武器 |
-| `scripts/player.gd` | 输入移动、鼠标射线瞄准、按武器分派普攻/特攻/大招、闪避无敌、防御与防反、受伤与能量/蓝条 | `_do_normal()`、`_try_special()`、`_do_ultimate()`、`_on_guard_success()`、顶部属性 |
-| `scripts/enemy.gd` | `setup(kind, floor)` 配置数值；`_attack_table()` 每种敌人的红/蓝两招；状态机主循环 | `_attack_table()` 改招式（windup 蓄力时长、type、范围、伤害倍率） |
-| `scripts/fx.gd` | 静态工具：`popup()` 飘字、`ring_burst()` 地面圆环、`slash_fx()` 斩光、`shake()` 屏震 | 字号、显示时长 |
-| `scripts/hud.gd` | 全部 UI 用代码创建；`update_hp / update_mp / update_energy / set_weapon / show_weapon_select / show_reward / show_game_over` | `_build_status_bar()` 里的坐标与字号 |
-| `scripts/upgrades.gd` | `POOL` 强化列表；`roll(3)` 抽取；`apply()` 生效 | 往 `POOL` 加一条 + 在 `apply()` 加一个 `match` 分支即可新增强化 |
+| `scripts/player.gd` | 输入移动、鼠标射线瞄准、按武器分派普攻/特攻/大招、闪避无敌、防御与防反、受伤与能量/蓝条 | `_do_normal()`、`_try_special()`、`_do_ultimate()`、`_on_guard_success()` |
+| `scripts/fx.gd` | 静态工具：`popup()` 飘字、`ring_burst()` 地面圆环、`slash_fx()` 斩光、`shake()` 屏震、`label_font()` 中文字体 | 字号、显示时长 |
+| `scripts/hud.gd` | 全部 UI 用代码创建；`update_hp / update_mp / update_energy / set_weapon / set_stage / set_coins / set_prompt / set_map / show_weapon_select / show_reward / show_game_over / show_victory` | `_build_status_bar()` 里的坐标与字号 |
+| `scripts/upgrades.gd` | `POOL` 强化列表；`roll(3)` 抽取；`apply()` 生效 | 往 `POOL` 加一条 + 在 `apply()` 加一个 `match` 分支 |
 
-### 战斗流程（想读懂代码按这个顺序）
+### 流程（想读懂代码按这个顺序）
 
-1. `main.gd :: _ready()` → `_setup_stage()`（相机/灯光）→ `_build_walls()` → `_show_weapon_select()`（HUD 弹出五把武器，锁定项灰色）。
-2. 点击或按 `1~5` → `hud.weapon_chosen(id)` → `main._on_weapon_chosen(id)` → `start_run(id)`：创建玩家 → `player.equip_weapon(id)`（把武器数值写进玩家属性）→ `_build_floor()` 生成岩石和敌人。
-3. 每帧：`player.gd :: _physics_process()` 读输入 → 普攻 `_do_normal()` / 特攻 `_try_special()` / 大招 `_do_ultimate()`，分别发出 `attack_requested` / `projectile_requested` / `aoe_requested` / `ultimate_requested` 信号。
-4. `main.gd` 收到信号后在 `FX` 节点下创建 `slash.tscn` / `player_projectile.tscn` / `aoe_burst.tscn`；命中敌人时调 `enemy.take_damage()` → 再回调 `player.on_damage_dealt()`（攒能量 / 吸血）与 `main.on_enemy_hit()`（飘字 / 屏震）。
-5. 敌人每帧跑状态机：`CHASE`（追击，冷却到 0 且玩家在射程内就起手）→ `WINDUP`（蓄力，闪红/蓝光 + 提示圈）→ `STRIKE`（出招，命中调 `player.take_damage(dmg, 颜色)`）→ `RECOVER` → 回到 `CHASE`，红蓝交替。
-6. 玩家 `take_damage(dmg, kind)`：若正在防御且 `kind == "blue"` → 格挡成功，进入防反（下一次攻击 ×1.8）；否则扣血。
-7. 敌人死亡 → `main._on_enemy_died()` → 剩余为 0 时 `_open_reward()` → 三选一 → `Upgrades.apply()` → 层数 +1 → `_build_floor()`。
+1. `main.gd :: _ready()` → `_setup_stage()`（相机/灯光）→ `_build_walls()` → 创建 `Room` 节点 → `_show_weapon_select()`（HUD 弹出五把武器）。
+2. 点击或按 `1~5` → `_on_weapon_chosen(id)` → `start_run(id)`：创建玩家 → `equip_weapon(id)` → `_build_floor()`。
+3. `_build_floor()`：`WorldData.theme_of(floor_num)` 取主题 → `Dungeon.generate(5~8)` 生成房间地图 → `_enter_room(start_cell, "")`。
+4. `_enter_room(cell, from_dir)`：清场 → 摆玩家位置 → `_build_doors()`（按 `dungeon.neighbors()` 摆门）→ 按 `room["type"]` 放内容（战斗/宝箱/商店/BOSS）→ `_update_doors()` → `hud.set_map()`。
+5. 每物理帧 `_physics_process()`：若当前房间已清空，检查玩家是否走到某扇门附近（`DOOR_TRIGGER_DIST`）→ `_enter_room(next_cell, dir)`；同时检查宝箱结晶（拾取）与商店商品（购买）。
+6. 战斗命中走 B 部分的信号链（`player` → `main` → `slash/player_projectile/aoe_burst` → `enemy.take_damage` → `on_enemy_hit` 飘字/屏震）。
+7. 敌人死亡 `_on_enemy_died()`：掉金币 → `_enemies_alive == 0` → `_on_room_cleared()`：标记 `cleared`、`_update_doors()` 开门、刷新小地图；若是 BOSS 房 → `_open_reward()` → 三选一 → `_on_reward_chosen()` → `Upgrades.apply()` → `floor_num += 1` → `_build_floor()`（超过总层数则 `show_victory` 通关结算）。
 8. 玩家死亡 → `GAME_OVER` → 结算面板 → `_show_weapon_select()` 重新选武器。
 
 ## 替换人物形象 / 美术
@@ -147,20 +187,19 @@
 | `enemy_bat.png` | 436×256 | 1.25 | 蝙蝠 |
 | `enemy_mage.png` | 263×384 | 2.05 | 法师 |
 | `enemy_brute.png` | 385×384 | 2.55 | 蛮兽 |
-| `enemy_boss.png` | 516×512 | 3.5 | Boss（魔王城恶魔重甲骑士） |
+| `enemy_boss.png` | 516×512 | 3.5 | Boss（小/大 BOSS 原型，按主题染色） |
 | `rock.png` | 288×256 | 1.55 | 岩石障碍 |
-| `floor_tile.png` | 64×64 | — | 地板砖（平铺在 3D 地板上） |
+| `floor_tile.png` | 64×64 | — | 地板砖（平铺在 3D 地板上，乘大层主题色） |
 | `projectile.png` | 24×24 | 0.53 | 弹幕 / 玩家魔法弹 |
 | `slash.png` | 128×128 | 约 3.4 | 挥砍弧光（月牙朝右），也用于剑气、斩光 |
-| `ring.png` | 256×256 | — | 地面光环：敌人蓄力提示圈、大招范围圈、格挡火花 |
+| `ring.png` | 256×256 | — | 地面光环：敌人蓄力提示圈、大招范围圈、格挡火花、门光环、宝箱结晶、商店底座 |
 | `shadow.png` | 128×128 | — | 角色/岩石脚下的圆形阴影 |
-| `door.png` | 407×512 | 占位 | 地牢石门（符文拱门，后续做房间门用） |
-| `wall.png` | 652×384 | 占位 | 地牢石墙段（后续做房间墙用） |
+| `door.png` | 407×512 | 2.25 | 石门：每个房间四面门（开门金/关门暗红） |
+| `wall.png` | 652×384 | 占位 | 地牢石墙段（备用素材） |
 
 注意：
-- 精灵高度在 `player.gd :: SPRITE_HEIGHT`、`enemy.gd :: setup()` 的 `sprite_height`、`main.gd :: ROCK_SPRITE_H` 里调整；碰撞半径 `radius` 是单独的数值，可微调手感。
+- 精灵高度在 `player.gd :: SPRITE_HEIGHT`、`enemy.gd :: setup()` 的 `sprite_height`、`main.gd :: ROCK_SPRITE_H / DOOR_SPRITE_H` 里调整；碰撞半径 `radius` 是单独的数值，可微调手感。
 - 替换贴图时建议把背景抠成透明并裁掉多余的透明边（否则角色会显得变小、浮空）。
-- 若以后换成像素画，在 `project.godot` 的 `[rendering]` 里加 `textures/canvas_texture_filter` 相关设置关闭纹理平滑。
 
 ## 开发自检（改完代码可以跑一下）
 
@@ -169,21 +208,22 @@
 ```powershell
 $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 
-# 1. 无头流程自检：武器选择（含锁定）→ 蓝条/能量条 → 普攻反馈 → 特攻 → 防御与防反 →
-#    五把武器的普攻/特攻/大招 → 敌人红蓝状态机 → 三选一 → 下一层 → Boss 层 → 死亡 → 重新选武器
+# 1. 无头流程自检：世界配置表 → 房间地图生成(150 次采样) → 开局起点房 → 小地图 →
+#    过门切房 → 战斗房封锁/清怪/开门 → 宝箱房 → 商店房 → 小BOSS → 下一小层 → 大BOSS →
+#    下一大层 → 主题敌人池 → 死亡结算 → 第 15 层最终大BOSS → 通关结算
 & $exe --headless --path . -s res://tools/flow_test.gd
 
-# 2. 自动开窗口跑一段，把武器选择/战斗/大招/强化/Boss 截图存到系统临时目录（ember_*.png）
+# 2. 自动开窗口跑一段，把 10 张截图存到系统临时目录（ember_*.png）
 & $exe --path . -s res://tools/screenshot.gd
 ```
 
-目前 `flow_test.gd` 的 70 项断言全部通过。
+目前 `flow_test.gd` 的 99 项断言全部通过。
 
 ## 后续路线建议
 
-1. **30 项改造清单**：A 2.5D 底层、B 战斗系统已完成，后续依次为 C 关卡（每层多小房间 + 小地图）、D 海克斯（蓝紫金三选一 + 刷新）、E 存档与局外（NPC、局外分层、武器装备）。
+1. **30 项改造清单**：A 2.5D 底层、B 战斗系统、C 关卡结构已完成，后续为 D 海克斯（蓝紫金三档池 + 三选一刷新面板，替换现在的三选一强化）和 E 存档与局外（存档、主菜单/暂停、局外 5 层 NPC/传送/商店、武器获取）。
 2. **手机端（Android）适配**：加虚拟摇杆映射到 `move_*` 动作；攻击改为自动瞄准最近敌人或按钮；在编辑器「项目 → 导出」添加 Android 预设（需要 Android SDK + 调试密钥）。
-3. **内容扩充**：新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()` + `main.gd` 刷怪表。
+3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
 4. **局外成长 / 存档**：用 `ConfigFile` 或 JSON 存到 `user://`，死亡结算时写入解锁（例如 `Weapons.unlock("dual")`）。
 5. **换正式美术 / 音效**：替换 `assets/sprites/`，音效放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
 6. **微信小游戏**：Godot 不能直接导出微信小游戏，需要届时用 Cocos Creator 重做前端或只做 H5 版本。

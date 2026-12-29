@@ -2,7 +2,14 @@ extends Node3D
 ## 主流程（2.5D）：一局肉鸽从开始到结束的完整循环
 ## 3D 场景 + 倾斜向下的斜俯视相机；角色/敌人是朝向相机的 Sprite3D 精灵，
 ## 移动与判定都在 XZ 水平面上（y = 0 为地面）。
-## 流程：开局选武器(五选一) → 生成随机房间(岩石+敌人) → 清空房间 → 三选一强化 → 下一层 → 死亡结算 → 重新选武器
+##
+## 局内结构（C 关卡）：
+##   开局五选一武器 → 每个「小层」是一张以撒式网格地图（5~8 间房，右上角小地图）
+##   → 起点房出发，清空战斗房后门开启，走近门切到相邻房间
+##   → 商店房花金币买强化、宝箱房拾取金币
+##   → 走到最深处 BOSS 房：第 1、2 小层是小BOSS，第 3 小层是大BOSS
+##   → 打完 BOSS 三选一强化 → 进入下一小层；打完第 5 大层的大BOSS 即为通关
+## 5 个大层（暂定）：王国 → 精灵之森 → 矮人国 → 女巫谷 → 魔王城
 
 const PlayerScene := preload("res://scenes/player.tscn")
 const EnemyScene := preload("res://scenes/enemy.tscn")
@@ -13,9 +20,13 @@ const EnemyScript := preload("res://scripts/enemy.gd")
 const Upgrades := preload("res://scripts/upgrades.gd")
 const Weapons := preload("res://scripts/weapons.gd")
 const Fx := preload("res://scripts/fx.gd")
+const WorldData := preload("res://scripts/world_data.gd")
+const Dungeon := preload("res://scripts/dungeon.gd")
 const PLAYER_TEX := preload("res://assets/sprites/player.png")
 const ROCK_TEX := preload("res://assets/sprites/rock.png")
 const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
+const DOOR_TEX := preload("res://assets/sprites/door.png")
+const RING_TEX := preload("res://assets/sprites/ring.png")
 
 enum State { WEAPON_SELECT, PLAYING, REWARD, GAME_OVER }
 
@@ -23,15 +34,39 @@ enum State { WEAPON_SELECT, PLAYING, REWARD, GAME_OVER }
 const ARENA := Rect2(-14.0, -7.5, 28.0, 15.0)  # XZ 平面上可活动的矩形（x, z）
 const WALL_THICKNESS := 0.8
 const WALL_HEIGHT := 2.4
-const BOSS_INTERVAL := 5
 const ROCK_RADIUS := 0.55
 const PLAYER_SPRITE_H := 2.35
 const ROCK_SPRITE_H := 1.55
+const DOOR_SPRITE_H := 2.25
+
+# 四面门的位置（贴在对应墙的内侧）与「从某方向的门进入新房间后玩家的站位」
+const DOOR_POS := {
+	"N": Vector3(0.0, 0.0, -7.0),
+	"S": Vector3(0.0, 0.0, 7.0),
+	"W": Vector3(-13.5, 0.0, 0.0),
+	"E": Vector3(13.5, 0.0, 0.0),
+}
+const DOOR_ENTER_POS := {
+	"N": Vector3(0.0, 0.0, 5.3),
+	"S": Vector3(0.0, 0.0, -5.3),
+	"W": Vector3(11.0, 0.0, 0.0),
+	"E": Vector3(-11.0, 0.0, 0.0),
+}
+const DOOR_TRIGGER_DIST := 1.25   # 清空房间后，走到离门多近就切换房间
+const PICKUP_DIST := 1.2          # 宝箱结晶 / 商店商品的交互距离
 
 var state: int = State.WEAPON_SELECT
-var floor_num: int = 1
+var floor_num: int = 1            # 全局层号 1~15（大层 = (floor_num-1)/3+1，小层 = (floor_num-1)%3+1）
 var kills: int = 0
+var coins: int = 0
 var player = null
+
+# ---------- 关卡：当前小层的地图与所在房间 ----------
+var dungeon = null                # Dungeon（dungeon.gd）
+var current_cell: Vector2i = Vector2i.ZERO
+var _room_root: Node3D = null     # 当前房间里的门、宝箱结晶、商店商品
+var _doors: Dictionary = {}       # 方向名 -> {"sprite", "label", "mat"}
+var _shop_msg_cd: float = 0.0
 
 var _enemies_alive: int = 0
 var _reward_ids: Array[String] = []
@@ -57,6 +92,9 @@ func _ready() -> void:
 	randomize()
 	_setup_stage()
 	_build_walls()
+	_room_root = Node3D.new()
+	_room_root.name = "Room"
+	add_child(_room_root)
 	hud.reward_chosen.connect(_on_reward_chosen)
 	hud.restart_requested.connect(_show_weapon_select)
 	hud.weapon_chosen.connect(_on_weapon_chosen)
@@ -86,6 +124,7 @@ func shake_camera(amount: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_shop_msg_cd = maxf(_shop_msg_cd - delta, 0.0)
 	if _shake_t > 0.0:
 		_shake_t = maxf(_shake_t - delta, 0.0)
 		var k: float = _shake_t / maxf(_shake_dur, 0.001)
@@ -96,25 +135,73 @@ func _process(delta: float) -> void:
 			_shake_amount = 0.0
 
 
+## 每物理帧检查：清空房间后走近门 → 切换房间；宝箱结晶 / 商店商品 → 靠近交互
+func _physics_process(_delta: float) -> void:
+	if state != State.PLAYING or dungeon == null:
+		return
+	if not is_instance_valid(player) or not player.alive:
+		return
+	var room: Dictionary = dungeon.room_at(current_cell)
+	if room.is_empty():
+		return
+	var cleared: bool = room.get("cleared", true)
+
+	# 1) 门：房间已清空（或本来就没有怪）才能通行
+	if cleared:
+		for dir in _doors.keys():
+			var dp: Vector3 = DOOR_POS[dir]
+			if Vector2(player.position.x - dp.x, player.position.z - dp.z).length() < DOOR_TRIGGER_DIST:
+				var next_cell: Vector2i = current_cell + Dungeon.DIRS[dir]
+				if dungeon.rooms.has(next_cell):
+					_enter_room(next_cell, dir)
+					return
+
+	# 2) 宝箱结晶 / 商店商品
+	for node in _room_root.get_children():
+		if not is_instance_valid(node):
+			continue
+		if node.is_in_group("pickup"):
+			var pt: Vector3 = node.position
+			if Vector2(player.position.x - pt.x, player.position.z - pt.z).length() < PICKUP_DIST:
+				_pickup_crystal(node)
+		elif node.is_in_group("shop_item"):
+			if bool(node.get_meta("sold")):
+				continue
+			var st: Vector3 = node.position
+			if Vector2(player.position.x - st.x, player.position.z - st.z).length() < PICKUP_DIST:
+				_try_buy(node)
+
+
 # ================================================================ 开局选武器
 
 ## 回到「开局五选一」：清空场上所有东西，显示武器选择面板
 func _show_weapon_select() -> void:
+	_free_player()
+	_clear_children(enemies_root)
+	_clear_children(obstacles)
+	_clear_children(fx)
+	_clear_children(_room_root)
+	_doors.clear()
+	dungeon = null
+	current_cell = Vector2i.ZERO
+	state = State.WEAPON_SELECT
+	hud.hide_reward()
+	hud.hide_game_over()
+	hud.set_stage("余烬")
+	hud.set_kills(0)
+	hud.set_enemies(0)
+	hud.set_coins(0)
+	hud.set_prompt("")
+	hud.set_map(null, Vector2i.ZERO)
+	hud.show_weapon_select(Weapons.list_for_select())
+
+
+func _free_player() -> void:
 	if is_instance_valid(player):
 		player.remove_from_group("player")
 		actors.remove_child(player)
 		player.queue_free()
 	player = null
-	_clear_children(enemies_root)
-	_clear_children(obstacles)
-	_clear_children(fx)
-	state = State.WEAPON_SELECT
-	hud.hide_reward()
-	hud.hide_game_over()
-	hud.set_floor(1)
-	hud.set_kills(0)
-	hud.set_enemies(0)
-	hud.show_weapon_select(Weapons.list_for_select())
 
 
 func _on_weapon_chosen(id: String) -> void:
@@ -129,23 +216,27 @@ func _on_weapon_chosen(id: String) -> void:
 # ================================================================ 一局开始
 
 func start_run(weapon_id: String = "sword") -> void:
-	# 清掉上一局的玩家、敌人、岩石、特效
-	if is_instance_valid(player):
-		player.remove_from_group("player")
-		actors.remove_child(player)
-		player.queue_free()
+	# 清掉上一局的玩家、敌人、岩石、房间物件、特效
+	var old_player = player
+	if is_instance_valid(old_player):
+		old_player.remove_from_group("player")
+		old_player.queue_free()
 	_clear_children(enemies_root)
 	_clear_children(obstacles)
 	_clear_children(fx)
+	_clear_children(_room_root)
+	_doors.clear()
 
 	floor_num = 1
 	kills = 0
+	coins = 0
 	state = State.PLAYING
 	hud.hide_reward()
 	hud.hide_game_over()
 	hud.hide_weapon_select()
-	hud.set_floor(floor_num)
 	hud.set_kills(0)
+	hud.set_coins(0)
+	hud.set_prompt("")
 
 	player = PlayerScene.instantiate()
 	player.position = Vector3.ZERO
@@ -168,29 +259,352 @@ func start_run(weapon_id: String = "sword") -> void:
 	_build_floor()
 
 
-# ================================================================ 房间生成
+# ================================================================ 小层（房间地图）生成与切换
 
+## 生成当前 floor_num 这一「小层」的房间地图，并进入起点房
 func _build_floor() -> void:
-	_clear_children(enemies_root)
-	_clear_children(obstacles)
-	# 每层地面换一个淡淡的色调（乘在贴图颜色上）
+	var theme: Dictionary = WorldData.theme_of(floor_num)
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	dungeon = Dungeon.new()
+	dungeon.generate(WorldData.rooms_for(rng), rng)
+	state = State.PLAYING
+
+	var sub: int = WorldData.subfloor_of(floor_num)
+	hud.set_stage("%s · 小层 %d/%d（总第 %d 层）" % [theme["name"], sub, WorldData.SUBFLOORS_PER_LAYER, floor_num])
+
+	# 地面色调跟着大层主题走（偏亮一点，乘在地砖贴图上）
 	var mat = floor_mesh.get_active_material(0)
 	if mat is StandardMaterial3D:
-		(mat as StandardMaterial3D).albedo_color = Color.from_hsv(randf_range(0.55, 0.72), 0.18, 1.0)
-	_spawn_rocks()
-	_spawn_enemies()
-	state = State.PLAYING
+		var tc: Color = theme["tint"]
+		(mat as StandardMaterial3D).albedo_color = Color(tc.r * 0.62 + 0.38, tc.g * 0.62 + 0.38, tc.b * 0.62 + 0.38)
+
+	_enter_room(dungeon.start_cell, "")
+
+
+## 进入某个房间：清场 → 摆玩家 → 建门 → 按房间类型放内容 → 刷新小地图
+func _enter_room(cell: Vector2i, from_dir: String) -> void:
+	if not dungeon.rooms.has(cell):
+		return
+	current_cell = cell
+	var room: Dictionary = dungeon.room_at(cell)
+	room["visited"] = true
+
+	_clear_children(enemies_root)
+	_clear_children(obstacles)
+	_clear_children(fx)
+	_clear_children(_room_root)
+	_doors.clear()
+	_enemies_alive = 0
+
+	# 玩家站位：从门进来就站在对面那扇门的内侧；第一次（起点房）站中间
+	var ppos: Vector3 = Vector3.ZERO
+	if from_dir != "":
+		ppos = DOOR_ENTER_POS[from_dir]
+	if is_instance_valid(player):
+		player.position = ppos
+		player.velocity = Vector3.ZERO
+
+	var theme: Dictionary = WorldData.theme_of(floor_num)
+	var rtype: String = room["type"]
+
+	# 先放门（清空后真的能走），再放房间内容
+	_build_doors()
+
+	match rtype:
+		Dungeon.TYPE_START:
+			hud.set_enemies(0)
+			hud.set_prompt("起点房 · 走进门上发光的门，前往相邻房间")
+		Dungeon.TYPE_BATTLE:
+			_spawn_rocks()
+			_spawn_room_enemies(theme)
+			if _enemies_alive > 0:
+				hud.set_prompt("房门已封锁 · 清空房间里的敌人才能开门")
+		Dungeon.TYPE_TREASURE:
+			_spawn_treasure()
+			hud.set_enemies(0)
+			hud.set_prompt("宝箱房 · 走近余烬结晶拾取金币")
+		Dungeon.TYPE_SHOP:
+			_spawn_shop_items()
+			hud.set_enemies(0)
+			hud.set_prompt("商店房 · 走近商品即可花金币购买")
+		Dungeon.TYPE_BOSS:
+			_spawn_boss(theme)
+	_update_doors()
+	hud.set_map(dungeon, current_cell)
+
+
+## 每个方向有相邻房间就摆一扇门（door.png 石门 + 顶部文字 + 地面光环）
+func _build_doors() -> void:
+	for dir in dungeon.neighbors(current_cell):
+		var root := Node3D.new()
+		root.position = DOOR_POS[dir]
+
+		var sp := Sprite3D.new()
+		sp.texture = DOOR_TEX
+		sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		sp.shaded = false
+		sp.double_sided = true
+		sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+		sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		sp.pixel_size = DOOR_SPRITE_H / float(DOOR_TEX.get_height())
+		sp.position = Vector3(0.0, DOOR_SPRITE_H * 0.5, 0.0)
+		root.add_child(sp)
+
+		var lb := Label3D.new()
+		lb.text = "可通行"
+		lb.font = Fx.label_font()
+		lb.font_size = 44
+		lb.pixel_size = 0.007
+		lb.outline_size = 14
+		lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lb.no_depth_test = true
+		lb.position = Vector3(0.0, DOOR_SPRITE_H + 0.35, 0.0)
+		root.add_child(lb)
+
+		var ring := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2(2.6, 2.6)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = RING_TEX
+		mat.albedo_color = Color(1.0, 0.86, 0.4)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		ring.mesh = q
+		ring.material_override = mat
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+		ring.position = Vector3(0.0, 0.07, 0.0)
+		root.add_child(ring)
+
+		_room_root.add_child(root)
+		_doors[dir] = {"sprite": sp, "label": lb, "mat": mat}
+
+
+## 根据当前房间是否已清空，刷新所有门的颜色和文字（开 = 金色「可通行」，关 = 暗红「已封锁」）
+func _update_doors() -> void:
+	var room: Dictionary = dungeon.room_at(current_cell)
+	var cleared: bool = room.get("cleared", true)
+	for dir in _doors.keys():
+		var d: Dictionary = _doors[dir]
+		var sp: Sprite3D = d["sprite"]
+		var lb: Label3D = d["label"]
+		var mat: StandardMaterial3D = d["mat"]
+		if cleared:
+			sp.modulate = Color(1.0, 0.97, 0.88)
+			lb.text = "可通行"
+			lb.modulate = Color(1.0, 0.9, 0.55)
+			mat.albedo_color = Color(1.0, 0.86, 0.4, 0.95)
+		else:
+			sp.modulate = Color(0.38, 0.24, 0.24)
+			lb.text = "已封锁"
+			lb.modulate = Color(1.0, 0.45, 0.4)
+			mat.albedo_color = Color(1.0, 0.3, 0.26, 0.8)
+
+
+# ================================================================ 房间内容
+
+## 普通战斗房：随机岩石 + 按主题敌人池抽怪
+func _spawn_room_enemies(theme: Dictionary) -> void:
+	var layer: int = WorldData.layer_index(floor_num)
+	var count: int = 2 + int((layer - 1) * 0.6) + randi_range(0, 1)
+	var pool: Array = theme["pool"]
+	var tint: Color = (theme["tint"] as Color).lerp(Color.WHITE, 0.45)
+	_enemies_alive = count
+	hud.set_enemies(_enemies_alive)
+	for i in count:
+		var kind: int = int(pool[randi() % pool.size()])
+		var e = EnemyScene.instantiate()
+		e.setup(kind, floor_num, {"tint": tint})
+		e.projectile_parent = fx
+		var pt := _pick_spawn_point(e.radius)
+		e.position = Vector3(pt.x, 0.0, pt.y)
+		e.died.connect(_on_enemy_died)
+		e.add_to_group("enemies")
+		enemies_root.add_child(e)
+
+
+## BOSS 房：第 1、2 小层是小BOSS（精英），第 3 小层是大BOSS
+func _spawn_boss(theme: Dictionary) -> void:
+	var sub: int = WorldData.subfloor_of(floor_num)
+	var big: bool = sub == WorldData.SUBFLOORS_PER_LAYER
+	var info: Dictionary
+	var opts: Dictionary = {}
+	if big:
+		info = theme["boss"]
+		opts = {"big_boss": true, "name": info["name"], "tint": info["tint"]}
+	else:
+		info = theme["miniboss"]
+		opts = {"elite": true, "name": info["name"], "tint": info["tint"]}
+	var e = EnemyScene.instantiate()
+	e.setup(int(info["kind"]), floor_num, opts)
+	e.projectile_parent = fx
+	e.position = Vector3(0.0, 0.0, -2.5)
+	e.died.connect(_on_enemy_died)
+	enemies_root.add_child(e)
+	_enemies_alive = 1
+	if big:
+		hud.set_enemies_text("大BOSS：%s" % info["name"])
+	else:
+		hud.set_enemies_text("小BOSS：%s" % info["name"])
+	hud.set_prompt("BOSS 房 · 蓝光可用防御挡下并防反，红光只能闪避")
+	_add_name_tag(e, String(info["name"]), Color(1.0, 0.45, 0.4) if big else Color(1.0, 0.8, 0.35), e.sprite_height + 0.45)
+
+
+## 在敌人头顶挂一个名字标签（BOSS 用）
+func _add_name_tag(e, text: String, color: Color, y: float) -> void:
+	var l := Label3D.new()
+	l.text = text
+	l.font = Fx.label_font()
+	l.font_size = 44
+	l.pixel_size = 0.007
+	l.outline_size = 14
+	l.modulate = color
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.position = Vector3(0.0, y, 0.0)
+	e.add_child(l)
+
+
+## 宝箱房：中间一个金色「余烬结晶」，走近拾取 +15 金币
+func _spawn_treasure() -> void:
+	var root := Node3D.new()
+	root.position = Vector3(0.0, 0.0, 0.0)
+	root.add_to_group("pickup")
+	root.set_meta("value", 15)
+
+	var sp := Sprite3D.new()
+	sp.texture = RING_TEX
+	sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sp.shaded = false
+	sp.double_sided = true
+	sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+	sp.transparent = true
+	sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	sp.pixel_size = 0.007
+	sp.modulate = Color(1.0, 0.82, 0.35, 0.95)
+	sp.position = Vector3(0.0, 0.95, 0.0)
+	root.add_child(sp)
+
+	var lb := Label3D.new()
+	lb.text = "余烬结晶 · 拾取 +15 金币"
+	lb.font = Fx.label_font()
+	lb.font_size = 44
+	lb.pixel_size = 0.007
+	lb.outline_size = 14
+	lb.modulate = Color(1.0, 0.86, 0.45)
+	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lb.no_depth_test = true
+	lb.position = Vector3(0.0, 2.2, 0.0)
+	root.add_child(lb)
+
+	_room_root.add_child(root)
+
+
+func _pickup_crystal(node: Node) -> void:
+	var val: int = int(node.get_meta("value", 15))
+	coins += val
+	hud.set_coins(coins)
+	var pos: Vector3 = node.position
+	node.remove_from_group("pickup")
+	node.queue_free()
+	Fx.popup(self, pos, "+%d 金币" % val, Color(1.0, 0.86, 0.4), 56)
+	Fx.ring_burst(self, pos, 1.4, Color(1.0, 0.86, 0.4), 0.35, 0.3)
+	hud.set_prompt("拾取了余烬结晶：+%d 金币" % val)
+
+
+## 商店房：三件商品摆在房间中央，走近且金币足够就自动购买
+const SHOP_OFFERS := [
+	{"id": "heal", "name": "治疗药水", "desc": "回复 30 生命", "price": 12},
+	{"id": "damage", "name": "锋利剑刃", "desc": "攻击力 +3", "price": 18},
+	{"id": "max_hp", "name": "强健体魄", "desc": "最大生命 +25", "price": 15},
+]
+
+
+func _spawn_shop_items() -> void:
+	var xs := [-3.4, 0.0, 3.4]
+	for i in SHOP_OFFERS.size():
+		var offer: Dictionary = SHOP_OFFERS[i]
+		var root := Node3D.new()
+		root.position = Vector3(xs[i], 0.0, -1.8)   # 往房间深处摆一点，避免进房瞬间就踩到商品
+		root.add_to_group("shop_item")
+		root.set_meta("offer", offer)
+		root.set_meta("sold", false)
+
+		var ring := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2(2.0, 2.0)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = RING_TEX
+		mat.albedo_color = Color(1.0, 0.82, 0.35, 0.9)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		ring.mesh = q
+		ring.material_override = mat
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+		ring.position = Vector3(0.0, 0.07, 0.0)
+		root.add_child(ring)
+
+		var lb := Label3D.new()
+		lb.text = "%s\n%d 金币 · %s" % [offer["name"], int(offer["price"]), offer["desc"]]
+		lb.font = Fx.label_font()
+		lb.font_size = 44
+		lb.pixel_size = 0.007
+		lb.outline_size = 14
+		lb.modulate = Color(1.0, 0.9, 0.55)
+		lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lb.no_depth_test = true
+		lb.position = Vector3(0.0, 2.0, 0.0)
+		root.add_child(lb)
+
+		_room_root.add_child(root)
+
+
+func _try_buy(node: Node) -> void:
+	if _shop_msg_cd > 0.0:
+		return
+	var offer: Dictionary = node.get_meta("offer")
+	var price: int = int(offer["price"])
+	if coins < price:
+		_shop_msg_cd = 0.7
+		hud.set_prompt("金币不足：%s 需要 %d 金币（当前 %d）" % [offer["name"], price, coins])
+		return
+	coins -= price
+	hud.set_coins(coins)
+	match offer["id"]:
+		"heal":
+			player.heal(30.0)
+		"damage":
+			player.damage += 3.0
+		"max_hp":
+			player.max_hp += 25.0
+			player.hp = minf(player.hp + 25.0, player.max_hp)
+			player.hp_changed.emit(player.hp, player.max_hp)
+	node.set_meta("sold", true)
+	node.remove_from_group("shop_item")
+	node.visible = false
+	var pos: Vector3 = node.position
+	Fx.popup(self, pos, "已购买：%s" % offer["name"], Color(0.6, 1.0, 0.7), 54)
+	Fx.ring_burst(self, pos, 1.4, Color(0.6, 1.0, 0.7), 0.35, 0.3)
+	hud.set_prompt("已购买：%s（-%d 金币）" % [offer["name"], price])
 
 
 ## 随机摆放岩石障碍物（离出生点和其他岩石保持距离）
 func _spawn_rocks() -> void:
-	var count: int = mini(2 + floor_num, 9)
+	var count: int = clampi(2 + WorldData.layer_index(floor_num), 3, 7)
 	var placed: Array[Vector2] = []
 	var tries := 0
 	while placed.size() < count and tries < 200:
 		tries += 1
 		var p := _random_arena_point(1.75)
-		if p.distance_to(Vector2.ZERO) < 4.25:
+		if p.distance_to(Vector2.ZERO) < 2.6:
+			continue
+		if is_instance_valid(player) and p.distance_to(Vector2(player.position.x, player.position.z)) < 2.6:
 			continue
 		var ok := true
 		for q in placed:
@@ -249,67 +663,11 @@ func _make_shadow_mesh(size: float) -> QuadMesh:
 	return q
 
 
-func _spawn_enemies() -> void:
-	var kinds := _enemy_list_for_floor(floor_num)
-	_enemies_alive = kinds.size()
-	hud.set_enemies(_enemies_alive)
-	for k in kinds:
-		var e = EnemyScene.instantiate()
-		e.setup(k, floor_num)
-		e.projectile_parent = fx
-		var p := _pick_spawn_point(e.radius)
-		e.position = Vector3(p.x, 0.0, p.y)
-		e.died.connect(_on_enemy_died)
-		enemies_root.add_child(e)
-
-
-## 根据层数决定这一层的敌人组合
-func _enemy_list_for_floor(f: int) -> Array:
-	var list: Array = []
-	# 每 5 层是 Boss 层：1 只 Boss + 若干史莱姆
-	if f % BOSS_INTERVAL == 0:
-		list.append(EnemyScript.Kind.BOSS)
-		for i in 2 + int(f / BOSS_INTERVAL):
-			list.append(EnemyScript.Kind.SLIME)
-		return list
-
-	var total: int = 3 + int(f * 1.2)
-	for i in total:
-		var r := randf()
-		if f == 1:
-			list.append(EnemyScript.Kind.SLIME)                      # 第 1 层只有史莱姆
-		elif f == 2:
-			list.append(EnemyScript.Kind.SLIME if r < 0.6 else EnemyScript.Kind.BAT)
-		elif f < 4:
-			list.append(_weighted(r, [
-				[EnemyScript.Kind.SLIME, 0.45],
-				[EnemyScript.Kind.BAT, 0.3],
-				[EnemyScript.Kind.MAGE, 0.25],
-			]))
-		else:
-			list.append(_weighted(r, [
-				[EnemyScript.Kind.SLIME, 0.35],
-				[EnemyScript.Kind.BAT, 0.25],
-				[EnemyScript.Kind.MAGE, 0.2],
-				[EnemyScript.Kind.BRUTE, 0.2],
-			]))
-	return list
-
-
-func _weighted(r: float, table: Array) -> int:
-	var acc := 0.0
-	for entry in table:
-		acc += entry[1]
-		if r <= acc:
-			return entry[0]
-	return table[table.size() - 1][0]
-
-
 ## 返回 XZ 平面上的一个出生点（Vector2.x 对应世界 X，Vector2.y 对应世界 Z）
 func _pick_spawn_point(enemy_radius: float) -> Vector2:
 	for i in 60:
 		var p := _random_arena_point(enemy_radius + 0.75)
-		if p.distance_to(Vector2(player.position.x, player.position.z)) < 6.5:
+		if p.distance_to(Vector2(player.position.x, player.position.z)) < 6.0:
 			continue
 		var ok := true
 		for rock in obstacles.get_children():
@@ -318,6 +676,8 @@ func _pick_spawn_point(enemy_radius: float) -> Vector2:
 				break
 		if ok:
 			for other in enemies_root.get_children():
+				if not other.is_in_group("enemies"):
+					continue
 				if p.distance_to(Vector2(other.position.x, other.position.z)) < 1.75:
 					ok = false
 					break
@@ -473,13 +833,38 @@ func _on_player_dash(pos: Vector3, dir: Vector3, flip: bool) -> void:
 		tw.tween_callback(ghost.queue_free)
 
 
+# ================================================================ 房间清空 / 奖励 / 结算
+
 func _on_enemy_died(enemy) -> void:
 	kills += 1
+	# 击杀掉金币
+	var drop: int = 2 + int((WorldData.layer_index(floor_num) - 1) * 0.5)
+	if enemy.is_miniboss:
+		drop = 8
+	elif enemy.is_big_boss:
+		drop = 15
+	coins += drop
+	hud.set_coins(coins)
+	Fx.popup(self, enemy.global_position, "+%d 金币" % drop, Color(1.0, 0.85, 0.35), 42)
+
 	_enemies_alive = maxi(_enemies_alive - 1, 0)
-	hud.set_kills(kills)
 	hud.set_enemies(_enemies_alive)
+	hud.set_kills(kills)
 	if _enemies_alive == 0 and state == State.PLAYING and is_instance_valid(player) and player.alive:
+		_on_room_cleared()
+
+
+func _on_room_cleared() -> void:
+	var room: Dictionary = dungeon.room_at(current_cell)
+	room["cleared"] = true
+	_update_doors()
+	hud.set_map(dungeon, current_cell)
+	if room["type"] == Dungeon.TYPE_BOSS:
+		hud.set_prompt("BOSS 已被击败 · 选择一项强化后进入下一小层")
 		_open_reward()
+	else:
+		hud.set_prompt("房间已清空 · 房门已开启，走近门前往相邻房间")
+		Fx.ring_burst(self, player.position, 1.6, Color(0.6, 1.0, 0.7), 0.4, 0.3)
 
 
 func _open_reward() -> void:
@@ -496,14 +881,18 @@ func _on_reward_chosen(index: int) -> void:
 		return
 	Upgrades.apply(player, _reward_ids[index])
 	hud.hide_reward()
+	if floor_num >= WorldData.total_floors():
+		# 打败了最后一个大层的大BOSS：通关
+		state = State.GAME_OVER
+		hud.show_victory(floor_num, kills, coins)
+		return
 	floor_num += 1
-	hud.set_floor(floor_num)
 	_build_floor()
 
 
 func _on_player_died() -> void:
 	state = State.GAME_OVER
-	hud.show_game_over(floor_num, kills)
+	hud.show_game_over(floor_num, kills, coins)
 
 
 func _unhandled_input(event: InputEvent) -> void:

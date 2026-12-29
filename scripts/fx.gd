@@ -19,6 +19,11 @@ static func _font() -> SystemFont:
 	return _font_cache
 
 
+## 供其他脚本（BOSS 名牌、门牌等 Label3D）共用的中文字体
+static func label_font() -> SystemFont:
+	return _font()
+
+
 static func _fx_root(any: Node) -> Node:
 	if any == null or not any.is_inside_tree():
 		return null
