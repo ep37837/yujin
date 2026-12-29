@@ -107,17 +107,25 @@
 - **4 种房型布局（`scripts/room_props.gd`）**：
   - **战斗 / 起点房**：石砖拼花地板 + 6 支壁挂火把 + 两侧装饰柱/石柱 + 火盆（障碍点）+ 角落木桶木箱 + 北墙战旗。
   - **宝箱房**：双层圆台（金边）+ 放大金宝箱 `(0, -2.6)` + 红金礼毯 + 壁龛拱墙 + 暖色补光；余烬结晶悬在宝箱上方。
-  - **商店房**：木地板 + 红金地毯 + 带雨棚的杂货摊（四柱 + 条纹顶棚 + 「杂货铺」招牌）+ 灯笼暖光 + 两张展示桌；有北门时摊位右移让开通道。
+  - **商店房**：木地板（王国为露天石板地）+ 红金地毯 + 带雨棚的杂货摊（四柱 + 条纹顶棚 + 「杂货铺」招牌；王国写「王都集市」）+ 灯笼暖光 + 两张展示桌；有北门时摊位右移让开通道。
   - **BOSS 房**：红金长毯 + 阶梯 + 北墙巨门（暗红补光）+ 大号战旗 + 断剑盾 + 4 个火盆 + 前柱。
-- **大层差异**：`THEME_STYLE` 为 5 大层各配一套石材/地板/木料/强调色/金色/火光/战旗与灯光颜色（王国蓝灰暗金 / 精灵苔藓绿 / 矮人暖铜 / 女巫蓝紫 / 魔王暗红黑曜），20 张实机拼图见上方总览。目前只做了通用配色与灯光差异，其余 4 大层的专属建筑模型待王国样板层验收后再逐层做差异化建模。
+- **王国大层 = 王都（王国的都城 / 城镇）**：王国的 4 种房型和回廊全部按「城镇都城」而不是地下城来搭，由 `room_props.gd` 里的王都构件程序化生成（与 KayKit 件同一套 `toon_ink` 墨线赛璐璐材质）：
+  - 半木构民宅 `_town_house`：石基座 + 灰泥墙 + 深色木构架（角柱/横梁/正面斜撑）+ 木门金门把 + 暖光窗与窗台花箱 + 四坡尖顶（皇家蓝石板瓦 `CAPITAL_SLATE` / 陶红瓦 `CAPITAL_TERRA` 错开）+ 烟囱；两侧山墙也有暖光窗。
+  - 街灯 `_town_lamp`（石墩 + 铁柱 + 横臂灯笼 + 光晕 + 暖光）、广场喷泉 `_town_fountain`（石盆 + 亮蓝水面 + 中央水盘 + 发光水柱 + 冷光）、市集摊 `_town_booth`（四柱柜台 + 蓝白/红白条纹遮阳篷 + 面包/苹果/酒瓶货品 + 小招牌）、城楼圆塔 `_town_tower`（石塔身 + 两道砌石腰线 + 金箍 + 城垛齿 + 蓝锥顶 + 金顶珠 + 箭窗/暖光窗）、节庆彩旗 `_town_bunting`（蓝/金/红/米白菱形旗）。
+  - **战斗 / 起点房**：北墙前一排 4 栋王都民宅（蓝顶/红顶错开）+ 广场喷泉（北门开着时自动让出门洞不摆喷泉）+ 4 盏街灯 + 前景「面包房」「花果摊」两个市集摊。
+  - **宝箱房**：北墙皇家蓝金旗 + 礼毯两侧街灯 + 前景「特产店」「杂货铺」小摊。
+  - **商店房**：石板广场 + 「王都集市」主摊 + 蓝白「面包坊」/ 红白「水果摊」+ 4 盏街灯。
+  - **BOSS 房（王宫大门）**：巨门两侧 4 座圆塔（2 大 2 小）+ 北墙顶城垛 + 近门皇家蓝旗 + 4 盏街灯 + 前景「王都特产」「兵器铺」小摊；王都巨门不再被 1.42 倍 tint 洗白。
+- **大层差异**：`THEME_STYLE` 为 5 大层各配一套石材/地板/木料/强调色/金色/火光/战旗与灯光颜色（王国蓝灰暗金 / 精灵苔藓绿 / 矮人暖铜 / 女巫蓝紫 / 魔王暗红黑曜），20 张实机拼图见上方总览。**王国大层已按「王都」做城镇专属建模（见上）**；其余 4 大层目前仍是同一套 3D 房间换配色，专属建筑待逐层做差异化建模。
 - **房间之间的主题回廊（不再直接传送）**：房间清空后走到门边 → 先进入一条 7.6m 宽、约 19m 长的真 3D 回廊（`room_props.gd::build_corridor(theme_id)` 复用同一套舞台坐标重建布景，原房间的门/宝箱/商品暂时隐藏）；主角**自动沿红毯向前走**（`player.gd::set_auto_walk`，约 2 秒 / 6.6 m/s，期间不响应攻击与闪避），走到回廊尽头的金色门框处才 `_finish_corridor()` → `_enter_room(next_cell, dir)` 进入下一间房并恢复手动操作。HUD 提示「穿过××回廊 · 前往下一间房…」。
-  - 回廊按大层主题换装：地面（王国/矮人/女巫/魔王的石砖，精灵的苔土）、两侧 5 段墙 + 柱 + 6 支壁挂火把（主题火色）、中央长毯 + 金色滚边（主题强调色）、入口/出口各 3 段横墙与 `wall_doorway` 门洞、出口金色门框、4 面主题战旗，外加各层专属摆件（王国木桶木箱 + 金盾饰、精灵杂草丛 + 木桶烛台 + 敞窗拱墙、矮人酒桶木箱 + 圆窗、女巫烛台烛架 + 铁栏窗、魔王残垣碎石 + 断剑盾 + 裂墙）；回廊两侧再铺一层暗色遗迹（断墙 / 柱 / 碎石剪影）把外围填成「废墟里的通道」。
+  - 回廊按大层主题换装：地面（王国/矮人/女巫/魔王的石砖，精灵的苔土）、两侧 5 段墙 + 柱 + 壁挂火把（主题火色）、中央长毯 + 金色滚边（主题强调色）、入口/出口各 3 段横墙与 `wall_doorway` 门洞、出口金色门框、4 面主题战旗，外加各层专属摆件（精灵杂草丛 + 木桶烛台 + 敞窗拱墙、矮人酒桶木箱 + 圆窗、女巫烛台烛架 + 铁栏窗、魔王残垣碎石 + 断剑盾 + 裂墙）；其余 4 层回廊两侧再铺一层暗色遗迹（断墙 / 柱 / 碎石剪影）把外围填成「废墟里的通道」。
+  - **王国回廊 = 王都御道大街**：不挂壁挂火把，两侧不再是暗色废墟，而是两排 10 栋半木构亮窗民宅 + 第二排 6 栋压暗远景屋顶 + 2 座角楼，街道两侧 8 盏街灯，上空横跨 3 串节庆彩旗；中央红毯 + 金色滚边 + 出口金门框不变，仍只登记 0 避让点自动行走。
   - 截图：`tools/corridor_gallery.gd`（开窗口，5 大层各进一次回廊截图到 `%TEMP%/ember_corridors/`，5/5 核对通过）；总览 `docs/screenshots/corridor_overview.jpg`（左→右：王国 / 精灵之森 / 矮人国 / 女巫谷 / 魔王城）。
 - **真 3D 门**：`main.gd::_build_doors()` 在 `_room_root` 下按 `_door_gate_pose()` 建 `Gate_<dir>`：7 根竖栅 + 3 道横梁 + 石质门柱/横梁。封锁时铁栅关闭并泛暗红光；清房后铁栅隐藏、地面光圈与文字变金。宝箱结晶抬高到宝箱顶上方（局部 y=3.05）。
 - **光照（`main.gd::_setup_stage()` 与 `tools/room_preview.gd` 同步）**：方向光 `(-50°, -32°)`、能量 1.18、暖白 `(1.0, 0.93, 0.84)`；WorldEnvironment 环境光 `(0.50, 0.56, 0.78)` × 0.44；暗角强度 0.34。
 - **3D 主角（`scripts/hero_model.gd`，`class_name HeroModel`）**：素体 `assets/models/hero2/male.glb` + 动作库 `anim1.glb / anim2.glb` 重定向到 `Body/Armature/Skeleton3D`，`assets/shaders/hero_model.gdshader` 做手绘分区着色（金发、猩红围巾 + 胸前绕巾 + 飘带、深蓝风衣下摆、腰带、靴、佩剑）；`player.gd` 已隐藏旧 `Sprite3D`，改为朝向转向 + Idle/Jog/攻击/特攻/翻滚/受击/死亡动画与无敌/受击/格挡状态着色。身高 `HERO_HEIGHT = 2.35m`。
 - **3D 大 BOSS「王国·堕落骑士」（`enemy.gd::_setup_fallen_knight()` + `HeroModel.build({"armor_mode": true, "full_helm": true})`）**：黑甲、双弯角红缨盔、红眼发光、尖刺肩甲、红徽胸甲、暗红披风与战裙、刻红铭文的巨剑；小怪仍是 `assets/models/enemies/*.glb`（Quaternius CC0 占位）+ `enemy_model.gdshader` 手绘描边。
-- **自检与截图**：`tools/art_test.gd`（无头 291 项（含 5 大层回廊建模断言）：3D 素材/描边 shader/配色/冷启动/相机/主角配件与动画/5 层×4 房型/3D 门/堕落骑士/独立 RoomDiorama/史莱姆模型）；`tools/scene_gallery.gd`（开窗口，5 大层 × 4 房型逐个进房截图到 `%TEMP%/ember_scenes/`，20/20 核对通过）；`tools/screenshot.gd` 走完整流程出 17 张实机图，已同步 `docs/screenshots/`；`tools/room_preview.gd` 单独渲染四房型预览。
+- **自检与截图**：`tools/art_test.gd`（无头 302 项（含 5 大层回廊建模 + 王都城镇构件断言）：3D 素材/描边 shader/配色/冷启动/相机/主角配件与动画/5 层×4 房型/3D 门/堕落骑士/独立 RoomDiorama/史莱姆模型）；`tools/scene_gallery.gd`（开窗口，5 大层 × 4 房型逐个进房截图到 `%TEMP%/ember_scenes/`，20/20 核对通过）；`tools/screenshot.gd` 走完整流程出 17 张实机图，已同步 `docs/screenshots/`；`tools/room_preview.gd` 单独渲染四房型预览。
 
 ### 存档、主菜单与局外营地（E 部分）
 
@@ -299,7 +307,7 @@
 │   ├── hub.gd             # 局外场景：搭建舞台、按层生成交互点、WASD 移动与 E 就近交互、传送/祭坛/NPC/商店对话逻辑
 │   ├── title.gd           # 主菜单：标题、生涯统计、进入营地 / 重置存档（二次确认）/ 退出
 │   ├── economy.gd         # 金币经济配置表（F 部分）：击杀/清房/宝箱/首通/通关奖励数值、局内商店商品表、明细显示顺序
-│   ├── room_props.gd      # 局内手绘立牌式 3D 布景：5 大层配色 + 柱廊/火盆/宝箱/摊位/BOSS 巨门（25 张透明手绘素材 + 广告牌 shader），按主角 2.35m 校准，含阴影/光晕/碰撞/避让点
+│   ├── room_props.gd      # 局内真 3D RoomDiorama：5 大层配色 × 4 房型（KayKit Dungeon 模块件 + 手绘墨线）+ 王国「王都」城镇构件（民宅/街灯/喷泉/市集摊/圆塔/彩旗）+ 主题回廊 build_corridor，含光源/光晕/避让点
 ├── assets/sprites/        # 精灵贴图（透明 PNG）：主角、场景物件、怪物回退贴图
 ├── assets/backgrounds/    # 局内手绘场景母版（1920×1080 JPG，20 张）：{kingdom|elf|dwarf|witch|demon}_{battle|treasure|shop|boss}.jpg（游戏内用 battle/boss 两张，其余作设定图保留）
 ├── assets/props/          # 手绘道具立牌（透明底 PNG，25 张 = 5 大层 × 5 种）：{kingdom|elf|dwarf|witch|demon}_{pillar|brazier|chest|stall|gate}.png
@@ -309,7 +317,7 @@
 │   ├── flow_test.gd       # 无头流程自检（局内流程 + 海克斯 + 过门回廊过渡，148 项断言）
 │   ├── meta_test.gd       # 无头 E 部分自检（存档 / 主菜单 / 局外五层 / NPC / 商店 / 暂停，102 项断言）
 │   ├── economy_test.gd    # 无头 F 部分自检（金币来源与消费、首通只发一次、倍率、明细、入账、局外消费守恒，73 项断言）
-│   ├── art_test.gd        # 无头美术自检（20 张母版 + 25 张透明立牌素材 / 房型映射 / 5 套配色 / 底图 1:1+锐化 shader / 36×19 大房间与相机 / 可见梯形钳制 / 镜头视差 / 左右门完整在屏幕内 / 逐大层逐房型底图与立牌 / 尺寸比例 / 北门避让 / 缺图回退，472 项断言）
+│   ├── art_test.gd        # 无头美术自检（3D 素材/描边 shader/配色/相机/主角与 BOSS/5 层×4 房型/3D 铁栅门/回廊/王都城镇构件/独立 RoomDiorama，302 项断言）
 │   ├── screenshot.gd      # 自动跑一段并截图到系统临时目录（17 张）
 │   ├── scene_gallery.gd   # 5 大层 × 4 房型逐个进房截图到系统临时目录 ember_scenes/（需开窗口，附 20/20 核对）
 │   ├── corridor_gallery.gd # 5 大层回廊截图到系统临时目录 ember_corridors/（需开窗口，附 5/5 核对）
@@ -429,7 +437,7 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 & $exe --path . -s res://tools/model_showcase.gd
 ```
 
-目前四套无头自检全部通过：`flow_test.gd` 148 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 291 项，共 **614 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对通过（其截图拼成 `docs/screenshots/scene_overview.jpg`）。
+目前四套无头自检全部通过：`flow_test.gd` 148 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 302 项，共 **625 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对通过（其截图拼成 `docs/screenshots/scene_overview.jpg`）。
 
 ## 后续路线建议
 
@@ -437,5 +445,5 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 2. **手机端（Android）适配**：加虚拟摇杆映射到 `move_*` 动作；攻击改为自动瞄准最近敌人或按钮；在编辑器「项目 → 导出」添加 Android 预设（需要 Android SDK + 调试密钥）。
 3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新海克斯往 `hexes.gd :: POOL` 追加并在 `apply()` 写效果；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
 4. **局外成长 / 存档**：已由 E 部分实现（`save_data.gd` + `hub.gd`），可继续扩展：加新 NPC 往 `hub_data.gd :: NPCS` 加一条并在 `hub.gd :: _refresh_npc_dialog / _on_dialog_option` 支持新的 kind；新局外层要让 `hub_data.gd :: layer_theme / pedestal_weapon` 与 `world_data.gd :: THEMES` 一起加。
-5. **正式美术 / 音效**：怪物目前是暂定的 3D 占位模型（Quaternius CC0），后续替换成正式模型：同名覆盖 `assets/models/enemies/*.glb`（大 BOSS 计划用 AI 生成专属模型）→ 跑 `tools/model_fit.gd` 标定尺寸 → 跑 `tools/model_showcase.gd` 看效果；主角已改为 3D 模型（`scripts/hero_model.gd`，`assets/models/hero2/`）；**局内场景已是全 3D 模块化房间**（`scripts/room_props.gd` + `assets/models/kk/dungeon/` + `assets/shaders/toon_ink.gdshader`；旧 2D 底图 `assets/backgrounds/` 与手绘立牌 `assets/props/` 已停用，素材暂留）；大 BOSS「王国·堕落骑士」为黑甲 3D 模型；其余精灵之森/矮人国/女巫谷/魔王城的专属建筑模型待逐层做差异化建模；局外营地场景还没换手绘场景（仍是 `hub.gd` 代码搭的 3D 舞台）；音效可放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
+5. **正式美术 / 音效**：怪物目前是暂定的 3D 占位模型（Quaternius CC0），后续替换成正式模型：同名覆盖 `assets/models/enemies/*.glb`（大 BOSS 计划用 AI 生成专属模型）→ 跑 `tools/model_fit.gd` 标定尺寸 → 跑 `tools/model_showcase.gd` 看效果；主角已改为 3D 模型（`scripts/hero_model.gd`，`assets/models/hero2/`）；**局内场景已是全 3D 模块化房间**（`scripts/room_props.gd` + `assets/models/kk/dungeon/` + `assets/shaders/toon_ink.gdshader`；旧 2D 底图 `assets/backgrounds/` 与手绘立牌 `assets/props/` 已停用，素材暂留）；大 BOSS「王国·堕落骑士」为黑甲 3D 模型；王国大层已按「王都」做成城镇都城风格（民宅/街灯/喷泉/市集摊/圆塔/彩旗），其余精灵之森/矮人国/女巫谷/魔王城的专属建筑模型待逐层做差异化建模；局外营地场景还没换手绘场景（仍是 `hub.gd` 代码搭的 3D 舞台）；音效可放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
 6. **微信小游戏**：Godot 不能直接导出微信小游戏，需要届时用 Cocos Creator 重做前端或只做 H5 版本。
