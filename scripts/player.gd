@@ -37,6 +37,21 @@ var hp: float = 100.0
 var lifesteal: float = 0.0                     # 吸血比例 0~1
 var attack_range_scale: float = 1.0            # 攻击范围倍率（强化用）
 var alive: bool = true
+
+# ---------- 海克斯（D 部分）会读写的扩展属性 ----------
+var attack_mult: float = 1.0                   # 全部伤害倍率（普攻 / 特攻 / 大招都吃）
+var special_mult: float = 1.0                  # 特攻伤害倍率
+var ult_mult: float = 1.0                      # 大招伤害倍率
+var special_cost_mult: float = 1.0             # 特攻蓝耗倍率
+var energy_gain_mult: float = 1.0              # 命中攒能量的倍率
+var guard_energy: float = 15.0                 # 格挡成功回复的能量
+var counter_mult: float = 1.8                  # 防反伤害倍率（默认 1.8 倍）
+var counter_time_max: float = 1.4              # 防反持续时间（秒）
+var hp_regen: float = 0.0                      # 每秒回复生命
+var kill_heal: float = 0.0                     # 每次击杀回复生命
+var coin_mult: float = 1.0                     # 金币获取倍率
+var berserk: float = 0.0                       # 残血狂怒：损失全部生命时最多增伤的比例
+var revive_charges: int = 0                    # 剩余复活次数（不死鸟之羽）
 var weapon_id: String = "sword"
 var weapon: Dictionary = {}
 var is_guarding: bool = false
@@ -46,8 +61,6 @@ const DASH_TIME: float = 0.16
 const HURT_INVULN: float = 0.35
 const SPRITE_HEIGHT: float = 2.35
 const GUARD_SLOW: float = 0.45
-const COUNTER_MULT: float = 1.8
-const COUNTER_TIME: float = 1.4
 const GUARD_SUCCESS_INVULN: float = 0.2
 
 var _attack_cd: float = 0.0
@@ -60,6 +73,7 @@ var _hurt_flash: float = 0.0
 var _counter_time: float = 0.0
 var _facing: Vector3 = Vector3.RIGHT
 var _combo_idx: int = 0
+var _death_tween: Tween = null
 #[调试/测试用] 设置后忽略鼠标瞄准，直接使用该方向
 var debug_aim: Variant = null
 
@@ -137,6 +151,11 @@ func _physics_process(delta: float) -> void:
 	if mp < max_mp:
 		mp = minf(mp + mp_regen * delta, max_mp)
 		mp_changed.emit(mp, max_mp)
+
+	# 生命回复（海克斯「生命源泉」等）
+	if hp_regen > 0.0 and hp < max_hp:
+		hp = minf(hp + hp_regen * delta, max_hp)
+		hp_changed.emit(hp, max_hp)
 
 	var iv := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var dir := Vector3(iv.x, 0.0, iv.y)
@@ -246,8 +265,14 @@ func _yaw_of(dir: Vector3) -> float:
 # ================================================================ 伤害倍率与防反
 
 ## 强化加的攻击力相对于武器基础值的倍率（让特攻 / 大招一起成长）
+## 海克斯：attack_mult 是通用伤害乘区；berserk 是残血狂怒（血越少伤害越高）
 func _dmg_scale() -> float:
-	return damage / maxf(float(weapon.get("damage", 12.0)), 0.01)
+	var base: float = maxf(float(weapon.get("damage", 12.0)), 0.01)
+	var s: float = damage / base * attack_mult
+	if berserk > 0.0:
+		var lost: float = clampf(1.0 - hp / maxf(max_hp, 0.01), 0.0, 1.0)
+		s *= 1.0 + berserk * lost
+	return s
 
 
 func counter_ready() -> bool:
@@ -268,7 +293,7 @@ func _do_normal() -> void:
 	var aim := _aim_dir()
 	_face(aim)
 	var is_counter := _consume_counter()
-	var mult := COUNTER_MULT if is_counter else 1.0
+	var mult := counter_mult if is_counter else 1.0
 	var normal: Dictionary = weapon["normal"]
 	var kb_mult := 1.5 if is_counter else 1.0
 
@@ -303,7 +328,7 @@ func _do_normal() -> void:
 
 func _try_special() -> void:
 	var sp: Dictionary = weapon["special"]
-	var cost: float = float(sp["mp"])
+	var cost: float = float(sp["mp"]) * special_cost_mult
 	if mp + 0.001 < cost:
 		return
 	_special_cd = 0.45
@@ -313,9 +338,9 @@ func _try_special() -> void:
 	var aim := _aim_dir()
 	_face(aim)
 	var is_counter := _consume_counter()
-	var mult := COUNTER_MULT if is_counter else 1.0
+	var mult := counter_mult if is_counter else 1.0
 	var kb_mult := 1.5 if is_counter else 1.0
-	var sp_dmg: float = float(sp["damage"]) * _dmg_scale() * mult
+	var sp_dmg: float = float(sp["damage"]) * _dmg_scale() * mult * special_mult
 
 	match weapon_id:
 		"sword":
@@ -364,8 +389,8 @@ func _do_ultimate() -> void:
 	if energy < MAX_ENERGY:
 		return
 	var is_counter := _consume_counter()
-	var mult := COUNTER_MULT if is_counter else 1.0
-	var dmg: float = float(weapon["ult"]["damage"]) * _dmg_scale() * mult
+	var mult := counter_mult if is_counter else 1.0
+	var dmg: float = float(weapon["ult"]["damage"]) * _dmg_scale() * mult * ult_mult
 	energy = 0.0
 	energy_changed.emit(energy, MAX_ENERGY)
 	_invuln = maxf(_invuln, 0.5)
@@ -388,13 +413,33 @@ func take_damage(amount: float, kind: String = "red") -> void:
 	_invuln = HURT_INVULN
 	hp_changed.emit(hp, max_hp)
 	if hp <= 0.0:
-		_die()
+		if revive_charges > 0:
+			_revive()
+		else:
+			_die()
+
+
+## 海克斯「不死鸟之羽」：致命伤害时以 50% 生命复活一次
+func _revive() -> void:
+	revive_charges -= 1
+	hp = max_hp * 0.5
+	_invuln = 1.5
+	_counter_time = 0.0
+	if _death_tween != null and _death_tween.is_valid():
+		_death_tween.kill()
+	_death_tween = null
+	sprite.scale = Vector3.ONE
+	sprite.modulate = Color.WHITE
+	hp_changed.emit(hp, max_hp)
+	Fx.popup(self, global_position, "浴火重生！", Color(1.0, 0.72, 0.3), 72)
+	Fx.ring_burst(self, Vector3(global_position.x, 0.05, global_position.z), 3.2, Color(1.0, 0.55, 0.25), 0.5, 0.4)
+	Fx.shake(self, 0.2)
 
 
 func _on_guard_success() -> void:
-	_counter_time = COUNTER_TIME
+	_counter_time = counter_time_max
 	_invuln = maxf(_invuln, GUARD_SUCCESS_INVULN)
-	energy = minf(energy + 15.0, MAX_ENERGY)
+	energy = minf(energy + guard_energy, MAX_ENERGY)
 	energy_changed.emit(energy, MAX_ENERGY)
 	Fx.popup(self, global_position, "格挡!", Color(0.55, 0.85, 1.0), 64)
 	Fx.ring_burst(self, Vector3(global_position.x, 0.05, global_position.z), 1.5, Color(0.55, 0.85, 1.0), 0.3, 0.25)
@@ -415,7 +460,7 @@ func on_damage_dealt(amount: float, energy_gain: float = 8.0, mp_gain: float = 2
 	if lifesteal > 0.0:
 		heal(amount * lifesteal)
 	if energy_gain > 0.0:
-		energy = minf(energy + energy_gain, MAX_ENERGY)
+		energy = minf(energy + energy_gain * energy_gain_mult, MAX_ENERGY)
 		energy_changed.emit(energy, MAX_ENERGY)
 	if mp_gain > 0.0:
 		mp = minf(mp + mp_gain, max_mp)
@@ -434,6 +479,7 @@ func _die() -> void:
 	sprite.modulate = Color.WHITE
 	died.emit()
 	var tw := create_tween()
+	_death_tween = tw
 	tw.set_parallel(true)
 	tw.tween_property(sprite, "scale", Vector3(1.0, 0.12, 1.0), 0.28)
 	tw.tween_property(sprite, "modulate:a", 0.0, 0.35)

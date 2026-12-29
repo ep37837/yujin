@@ -1,7 +1,7 @@
 # 余烬
 
 一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），角色与怪物用朝向相机的 `Sprite3D` 精灵，移动与战斗判定都在 XZ 水平面上进行。
-一局流程：开局五选一武器 → 每个「小层」是一张以撒式网格房间地图（5~8 间房，右上角小地图）→ 清空战斗房开门、逛商店/宝箱房 → 打到最深处 BOSS 房 → 三选一强化 → 下一小层；每 3 个小层进入下一个大层，5 个大层依次为王国、精灵之森、矮人国、女巫谷、魔王城，打完魔王城大 BOSS 即通关。
+一局流程：开局五选一武器 → 每个「小层」是一张以撒式网格房间地图（5~8 间房，右上角小地图）→ 清空战斗房开门、逛商店/宝箱房 → 打到最深处 BOSS 房 → 三选一**海克斯**（蓝/紫/金三档，每格可刷新一次）→ 下一小层；每 3 个小层进入下一个大层，5 个大层依次为王国、精灵之森、矮人国、女巫谷、魔王城，打完魔王城大 BOSS 即通关。
 
 ![战斗画面](docs/screenshots/battle.png)
 
@@ -23,7 +23,7 @@
 | 闪避 | `空格` | 带无敌帧，可躲红光 / 蓝光，但没有收益 |
 | 过门 | 走到发光的石门前 | 房间清空（或本来没怪）才能通过；站在门边自动切到相邻房间 |
 | 拾取 / 购买 | 走近宝箱结晶 / 商店商品 | 宝箱结晶自动拾取；商店金币够就自动购买 |
-| 选择武器 / 强化 | 鼠标点击卡片，或按 `1 ~ 5` / `1 ~ 3` | |
+| 选择武器 / 海克斯 | 鼠标点击卡片（或「选择这张牌」按钮），或按 `1 ~ 5` / `1 ~ 3` | 海克斯面板上点「刷新（剩 1 次）」把这一格换一次 |
 | 死亡 / 通关后重新开始 | 点击按钮，或按 `R` | 回到开局五选一武器 |
 
 已预留输入映射（后续系统接入）：交互 `E`、暂停 `Esc`。
@@ -52,7 +52,7 @@
   - 战斗房：随机岩石 + 本主题敌人池（数量随大层增加），每杀一只掉金币。
   - 宝箱房：中央「余烬结晶」，走近拾取 +15 金币。
   - 商店房：三件商品——治疗药水（12 金，回 30 血）、锋利剑刃（18 金，攻击 +3）、强健体魄（15 金，最大生命 +25），走近且金币足够自动购买，金币不足会提示。
-  - BOSS 房：第 1、2 小层是小 BOSS（精英：血量 ×2.6、体型更大、名字挂在头顶），第 3 小层是大 BOSS（血量 ×2.4、体型更大）；击败后弹出三选一强化，选完进入下一小层；第 15 层大 BOSS 被击败并选完强化后进入 **通关结算**。
+  - BOSS 房：第 1、2 小层是小 BOSS（精英：血量 ×2.6、体型更大、名字挂在头顶），第 3 小层是大 BOSS（血量 ×2.4、体型更大）；击败后弹出三选一海克斯，选完进入下一小层；第 15 层大 BOSS 被击败并选完海克斯后进入 **通关结算**。
 - **BOSS 房流程**：`floor_num` 为全局层号 1~15，`WorldData.theme_of(floor_num)` 取主题，`WorldData.subfloor_of(floor_num)` 取小层；`_on_reward_chosen()` 里 `floor_num += 1 → _build_floor()`。
 
 | 起点房（金色门 + 小地图） | 战斗房（门已封锁） |
@@ -67,9 +67,46 @@
 |---|---|
 | ![宝箱房](docs/screenshots/treasure.png) | ![大BOSS](docs/screenshots/boss.png) |
 
-| 三选一强化 | 通关结算 |
+| 三选一海克斯 | 通关结算 |
 |---|---|
-| ![强化](docs/screenshots/reward.png) | ![通关](docs/screenshots/victory.png) |
+| ![海克斯](docs/screenshots/reward.png) | ![通关](docs/screenshots/victory.png) |
+
+### 海克斯（D 部分）
+
+每层通关（击败 BOSS）后弹出**海克斯三选一**面板，三张牌横排展示，按稀有度从低到高分三档，**蓝 → 紫 → 金 稀有度和强度递增**：
+
+| 档位 | 名称 | 颜色 | 定位 | 第 1 层出现概率 | 第 15 层出现概率 |
+|---|---|---|---|---|---|
+| 蓝阶 | 稀有 | 蓝 | 小幅、直接的提升 | 62% | 26% |
+| 紫阶 | 史诗 | 紫 | 中等提升，开始改变打法 | 32% | 50% |
+| 金阶 | 传说 | 金 | 强力，能改变一局走向 | 6% | 24% |
+
+**抽取与刷新规则**（`scripts/hexes.gd`）
+
+- 每次抽 3 个**互不重复**的海克斯；每个档位按当前层数的权重独立抽取，越往后的层紫/金概率越高（每个大层：蓝 -9%、金 +4.5%，余下给紫）。
+- **每一格可以刷新 1 次**（卡片下方「刷新（剩 1 次）」按钮）：点完变成灰色「已刷新」并禁用，另两格不受影响。
+- 刷新**不会降档**：在「原档位 ~ 金阶」范围内重新按权重抽（有概率升档），且保证不与原海克斯、也不与同组另外两张重复。
+- 选中的海克斯立刻作用到玩家身上，整局有效（新开局重置）。
+
+**海克斯一览（蓝 7 / 紫 7 / 金 7，共 21 个）**
+
+| 档位 | 名称 | 效果 | 档位 | 名称 | 效果 |
+|---|---|---|---|---|---|
+| 蓝 | 锐锋 | 攻击力 +15% | 紫 | 剑气专精 | 特攻伤害 +30%，特攻蓝耗 -20% |
+| 蓝 | 迅捷 | 攻击速度 +12% | 紫 | 剑心 | 攻击力 +10%，攻击速度 +20% |
+| 蓝 | 强体 | 最大生命 +20，并回复 20 点生命 | 紫 | 铁壁 | 防反伤害倍率 +0.5，防反持续时间 +0.6 秒 |
+| 蓝 | 疾影 | 闪避冷却 -20% | 紫 | 聚能 | 攻击命中积攒的能量 +35% |
+| 蓝 | 灵泉 | 蓝条上限 +15，蓝条回复 +1.5/秒 | 紫 | 生命源泉 | 最大生命 +35，并每秒回复 1 点生命 |
+| 蓝 | 嗜血 | 吸血 +6% | 紫 | 财富猎手 | 金币获取 +50%，每次击杀回复 4 点生命 |
+| 蓝 | 长刃 | 攻击范围 +15% | 紫 | 狂战之血 | 生命越低伤害越高（最多 +40%） |
+| 金 | 余烬之怒 | 大招伤害 +80% | 金 | 血族君主 | 吸血 +25%，最大生命 +30 |
+| 金 | 剑圣真意 | 所有伤害 +25% | 金 | 不动如山 | 防反伤害倍率 ×1.5，防反时间 +0.8 秒，格挡成功额外回复 15 能量 |
+| 金 | 不死鸟之羽 | 受到致命伤害时以 50% 生命复活一次 | 金 | 魔力涌泉 | 特攻蓝耗 -40%，蓝条回复 +3/秒，并立刻回满蓝条 |
+| 金 | 千锤百炼 | 攻击力 +30%，攻击速度 +25% | | | |
+
+![三档海克斯样式（蓝 / 紫 / 金）](docs/screenshots/hex_tiers.png)
+
+> 上图是蓝 / 紫 / 金三档卡片的样式展示（中间那张是点过「刷新」后的状态）。实现上，`hexes.gd` 只改 `player.gd` 里的属性：新增的扩展字段有 `attack_mult / special_mult / ult_mult / special_cost_mult / energy_gain_mult / counter_mult / counter_time_max / hp_regen / kill_heal / coin_mult / berserk / revive_charges`，原有字段（damage、attack_speed、max_hp、lifesteal 等）继续沿用。
 
 ### 战斗系统（B 部分）
 
@@ -85,7 +122,7 @@
 | 矮人重锤 | 近战·高伤害 | 伤害高、出手慢、范围大 | 砸地冲击（25）：前方圆形震击 | 大地震击：超大范围重击 | 矮人国 |
 | 女巫法杖 | 远程·魔法 | 魔法弹 | 追踪弹（20）：三枚自动追踪的魔法弹 | 魔法爆发：身周大范围魔法伤害 | 女巫谷 |
 
-- **防御与防反**：按住防御键进入防御姿态（移速 ×0.45），蓝光攻击被挡下后 1.4 秒内进入「防反」状态，下一次攻击伤害 ×1.8（普攻 / 特攻 / 大招都吃倍率）；红光攻击防御无效，只能闪避。
+- **防御与防反**：按住防御键进入防御姿态（移速 ×0.45），蓝光攻击被挡下后 1.4 秒内进入「防反」状态，下一次攻击伤害 ×1.8（普攻 / 特攻 / 大招都吃倍率；海克斯「铁壁」「不动如山」可继续提高倍率与时长）；红光攻击防御无效，只能闪避。
 - **敌人「蓄力 → 红/蓝闪光 → 出招」状态机**：`CHASE → WINDUP → STRIKE → RECOVER`。蓄力时敌人身上会脉冲闪红/蓝光、脚下出现提示圈（跃击会标出落点圈）；蓝光可防御、红光只能闪避。每种敌人都有红、蓝各一招并交替出手：
 
 | 敌人 | 蓝光招式（可防御） | 红光招式（只能闪避） |
@@ -102,7 +139,7 @@
 ### 2.5D 与底层（A 部分）
 
 - **2.5D 场景（路线 A）**：`Node3D` 主场景、`PlaneMesh` 地板（地砖贴图平铺）、四周 3D 墙体、方向光 + 环境光、`Camera3D` 斜俯视（y=16.5、z=10.3，俯角 58°，FOV 46）。
-- **三选一强化**（8 种，见 `scripts/upgrades.gd`）：攻击力、攻速、最大生命、移速、攻击范围、吸血、闪避冷却、回血。
+- **三选一海克斯**：已替换掉旧版的 8 种简单强化，见上文「海克斯（D 部分）」。
 - **死亡结算**：显示到达层数、击杀数与金币，重开后回到武器选择、属性全部重置（单局制，局外成长在后续改造里做）。
 
 ## 目录结构
@@ -133,11 +170,11 @@
 │   ├── aoe_burst.gd       # 圆形范围延迟结算
 │   ├── projectile.gd      # 敌人弹幕飞行与命中（带红/蓝颜色）
 │   ├── fx.gd              # 通用特效/反馈：伤害飘字、贴地圆环、挥砍弧光、屏震、共用中文字体
-│   ├── hud.gd             # 界面：血/蓝/能量三条、武器信息、层数标题、金币、房间提示、小地图、武器选择/强化/结算面板
-│   └── upgrades.gd        # 强化池数据 + 抽取 + 应用效果
+│   ├── hud.gd             # 界面：血/蓝/能量三条、武器信息、层数标题、金币、房间提示、小地图、武器选择/海克斯三选一/结算面板
+│   └── hexes.gd           # 海克斯池（蓝/紫/金三档 21 个）+ 按层数权重抽取 + 刷新规则 + 生效逻辑
 ├── assets/sprites/        # 精灵贴图（透明 PNG）
 ├── tools/                 # 开发自检脚本
-│   ├── flow_test.gd       # 无头流程自检（99 项断言）
+│   ├── flow_test.gd       # 无头流程自检（137 项断言）
 │   └── screenshot.gd      # 自动跑一段并截图到系统临时目录
 └── docs/screenshots/      # 本项目自带截图
 ```
@@ -154,16 +191,16 @@
 
 | 文件 | 负责什么 | 常改的地方 |
 |---|---|---|
-| `scripts/main.gd` | 状态机 `WEAPON_SELECT / PLAYING / REWARD / GAME_OVER`；房间进入 `_enter_room()` 与门 `_build_doors()/_update_doors()`；房间内容 `_spawn_room_enemies()/_spawn_boss()/_spawn_treasure()/_spawn_shop_items()`；普攻/特攻/大招分发；结算 | `DOOR_POS/DOOR_ENTER_POS`、`SHOP_OFFERS` 商品表、`_on_ultimate_requested()`、`_physics_process()` 的门与交互判定 |
+| `scripts/main.gd` | 状态机 `WEAPON_SELECT / PLAYING / REWARD / GAME_OVER`；房间进入 `_enter_room()` 与门 `_build_doors()/_update_doors()`；房间内容 `_spawn_room_enemies()/_spawn_boss()/_spawn_treasure()/_spawn_shop_items()`；海克斯三选一 `_open_reward()/_on_reward_refresh()/_on_reward_chosen()`；普攻/特攻/大招分发；结算 | `DOOR_POS/DOOR_ENTER_POS`、`SHOP_OFFERS` 商品表、`_on_ultimate_requested()`、`_physics_process()` 的门与交互判定 |
 | `scripts/world_data.gd` | 5 个大层主题：色调 `tint`、敌人池 `pool`、小 BOSS `miniboss`、大 BOSS `boss`、对应武器 `weapon`；`SUBFLOORS_PER_LAYER=3`、`ROOMS_MIN/MAX=5/8` | 改层名/顺序/敌人池/加新大层都改 `THEMES` |
 | `scripts/dungeon.gd` | 每个小层的房间地图：随机游走生成、最远房做 BOSS 房、随机商店/宝箱房、`neighbors()/room_at()` | `MAX_COL/MAX_ROW` 地图范围、`generate()` 的类型分配 |
 | `scripts/minimap.gd` | 小地图自绘：已去过 / 相邻未探索 / 当前房间 / BOSS·商店·宝箱·起点标记 | `CELL/GAP` 格子大小、`_draw()` 里的颜色 |
 | `scripts/enemy.gd` | `setup(kind, floor_num, opts)`；`opts`: `tint` 主题染色、`elite` 小BOSS、`big_boss` 大BOSS、`name` 显示名；`_attack_table()` 红/蓝两招；状态机主循环 | `_attack_table()`、`setup()` 里的精英/大BOSS 倍率 |
 | `scripts/weapons.gd` | 5 把武器的伤害/攻速/移速/特攻/大招数值与解锁列表 | `DATA` 里改数值；`unlocked` 是已解锁武器 |
-| `scripts/player.gd` | 输入移动、鼠标射线瞄准、按武器分派普攻/特攻/大招、闪避无敌、防御与防反、受伤与能量/蓝条 | `_do_normal()`、`_try_special()`、`_do_ultimate()`、`_on_guard_success()` |
+| `scripts/player.gd` | 输入移动、鼠标射线瞄准、按武器分派普攻/特攻/大招、闪避无敌、防御与防反、受伤与能量/蓝条；海克斯扩展属性（`attack_mult / special_mult / ult_mult / special_cost_mult / energy_gain_mult / counter_mult / hp_regen / kill_heal / coin_mult / berserk / revive_charges`）与复活 `_revive()` | `_do_normal()`、`_try_special()`、`_do_ultimate()`、`_on_guard_success()`、`_dmg_scale()` |
 | `scripts/fx.gd` | 静态工具：`popup()` 飘字、`ring_burst()` 地面圆环、`slash_fx()` 斩光、`shake()` 屏震、`label_font()` 中文字体 | 字号、显示时长 |
-| `scripts/hud.gd` | 全部 UI 用代码创建；`update_hp / update_mp / update_energy / set_weapon / set_stage / set_coins / set_prompt / set_map / show_weapon_select / show_reward / show_game_over / show_victory` | `_build_status_bar()` 里的坐标与字号 |
-| `scripts/upgrades.gd` | `POOL` 强化列表；`roll(3)` 抽取；`apply()` 生效 | 往 `POOL` 加一条 + 在 `apply()` 加一个 `match` 分支 |
+| `scripts/hud.gd` | 全部 UI 用代码创建；`update_hp / update_mp / update_energy / set_weapon / set_stage / set_coins / set_prompt / set_map / show_weapon_select / show_reward / refresh_reward_card / show_game_over / show_victory`；信号 `weapon_chosen / reward_chosen / reward_refresh_requested / restart_requested` | `_build_status_bar()` 里的坐标与字号、`_make_hex_card_style()` 档位配色 |
+| `scripts/hexes.gd` | 海克斯池 `POOL`（蓝/紫/金各 7 个）；`weights_for(floor)` 按层数给三档权重；`roll(floor, 3)` 三选一；`refresh(floor, current, exclude)` 刷新（不降档、不重复）；`apply(player, id)` 生效 | 往 `POOL` 加一条海克斯 + 在 `apply()` 加一个 `match` 分支；调权重改 `weights_for()` |
 
 ### 流程（想读懂代码按这个顺序）
 
@@ -173,7 +210,7 @@
 4. `_enter_room(cell, from_dir)`：清场 → 摆玩家位置 → `_build_doors()`（按 `dungeon.neighbors()` 摆门）→ 按 `room["type"]` 放内容（战斗/宝箱/商店/BOSS）→ `_update_doors()` → `hud.set_map()`。
 5. 每物理帧 `_physics_process()`：若当前房间已清空，检查玩家是否走到某扇门附近（`DOOR_TRIGGER_DIST`）→ `_enter_room(next_cell, dir)`；同时检查宝箱结晶（拾取）与商店商品（购买）。
 6. 战斗命中走 B 部分的信号链（`player` → `main` → `slash/player_projectile/aoe_burst` → `enemy.take_damage` → `on_enemy_hit` 飘字/屏震）。
-7. 敌人死亡 `_on_enemy_died()`：掉金币 → `_enemies_alive == 0` → `_on_room_cleared()`：标记 `cleared`、`_update_doors()` 开门、刷新小地图；若是 BOSS 房 → `_open_reward()` → 三选一 → `_on_reward_chosen()` → `Upgrades.apply()` → `floor_num += 1` → `_build_floor()`（超过总层数则 `show_victory` 通关结算）。
+7. 敌人死亡 `_on_enemy_died()`：掉金币（×`player.coin_mult`）→ `_enemies_alive == 0` → `_on_room_cleared()`：标记 `cleared`、`_update_doors()` 开门、刷新小地图；若是 BOSS 房 → `_open_reward()`：`Hexes.roll(floor, 3)` 抽 3 张 → `hud.show_reward()` → 点某张卡的「刷新」走 `_on_reward_refresh(i)`（每格限 1 次，`Hexes.refresh` 重抽并 `hud.refresh_reward_card`）→ 选择走 `_on_reward_chosen(i)` → `Hexes.apply(player, id)` → `floor_num += 1` → `_build_floor()`（超过总层数则 `show_victory` 通关结算）。
 8. 玩家死亡 → `GAME_OVER` → 结算面板 → `_show_weapon_select()` 重新选武器。
 
 ## 替换人物形象 / 美术
@@ -208,22 +245,23 @@
 ```powershell
 $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 
-# 1. 无头流程自检：世界配置表 → 房间地图生成(150 次采样) → 开局起点房 → 小地图 →
-#    过门切房 → 战斗房封锁/清怪/开门 → 宝箱房 → 商店房 → 小BOSS → 下一小层 → 大BOSS →
-#    下一大层 → 主题敌人池 → 死亡结算 → 第 15 层最终大BOSS → 通关结算
+# 1. 无头流程自检：海克斯池(三档 21 个 / 权重 / 三选一 / 刷新不降档 400 次抽样) → 世界配置表 →
+#    房间地图生成(150 次采样) → 开局起点房 → 小地图 → 过门切房 → 战斗房封锁/清怪/开门 →
+#    宝箱房 → 商店房 → 小BOSS → 海克斯三选一/刷新/生效 → 下一小层 → 大BOSS → 下一大层 →
+#    主题敌人池 → 死亡结算 → 第 15 层最终大BOSS → 通关结算 → 海克斯效果逐项生效 + 不死鸟之羽复活
 & $exe --headless --path . -s res://tools/flow_test.gd
 
-# 2. 自动开窗口跑一段，把 10 张截图存到系统临时目录（ember_*.png）
+# 2. 自动开窗口跑一段，把 11 张截图存到系统临时目录（ember_*.png，含 1 张蓝/紫/金三档样式展示）
 & $exe --path . -s res://tools/screenshot.gd
 ```
 
-目前 `flow_test.gd` 的 99 项断言全部通过。
+目前 `flow_test.gd` 的 137 项断言全部通过（连续跑多次均通过）。
 
 ## 后续路线建议
 
-1. **30 项改造清单**：A 2.5D 底层、B 战斗系统、C 关卡结构已完成，后续为 D 海克斯（蓝紫金三档池 + 三选一刷新面板，替换现在的三选一强化）和 E 存档与局外（存档、主菜单/暂停、局外 5 层 NPC/传送/商店、武器获取）。
+1. **30 项改造清单**：A 2.5D 底层、B 战斗系统、C 关卡结构、D 海克斯（蓝/紫/金三档池 + 三选一刷新面板）已完成，后续为 E 存档与局外（读取 25~30 项：存档、主菜单/暂停菜单、局外 5 层场景与 NPC 传送、NPC 互动成长、局外商店与武器获取）。
 2. **手机端（Android）适配**：加虚拟摇杆映射到 `move_*` 动作；攻击改为自动瞄准最近敌人或按钮；在编辑器「项目 → 导出」添加 Android 预设（需要 Android SDK + 调试密钥）。
-3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
+3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新海克斯往 `hexes.gd :: POOL` 追加并在 `apply()` 写效果；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
 4. **局外成长 / 存档**：用 `ConfigFile` 或 JSON 存到 `user://`，死亡结算时写入解锁（例如 `Weapons.unlock("dual")`）。
 5. **换正式美术 / 音效**：替换 `assets/sprites/`，音效放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
 6. **微信小游戏**：Godot 不能直接导出微信小游戏，需要届时用 Cocos Creator 重做前端或只做 H5 版本。

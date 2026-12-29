@@ -8,7 +8,7 @@ extends Node3D
 ##   → 起点房出发，清空战斗房后门开启，走近门切到相邻房间
 ##   → 商店房花金币买强化、宝箱房拾取金币
 ##   → 走到最深处 BOSS 房：第 1、2 小层是小BOSS，第 3 小层是大BOSS
-##   → 打完 BOSS 三选一强化 → 进入下一小层；打完第 5 大层的大BOSS 即为通关
+##   → 打完 BOSS 三选一海克斯（蓝/紫/金三档，每格可刷新一次）→ 进入下一小层；打完第 5 大层的大BOSS 即为通关
 ## 5 个大层（暂定）：王国 → 精灵之森 → 矮人国 → 女巫谷 → 魔王城
 
 const PlayerScene := preload("res://scenes/player.tscn")
@@ -17,7 +17,7 @@ const SlashScene := preload("res://scenes/slash.tscn")
 const PlayerProjectileScene := preload("res://scenes/player_projectile.tscn")
 const AoeBurstScene := preload("res://scenes/aoe_burst.tscn")
 const EnemyScript := preload("res://scripts/enemy.gd")
-const Upgrades := preload("res://scripts/upgrades.gd")
+const Hexes := preload("res://scripts/hexes.gd")
 const Weapons := preload("res://scripts/weapons.gd")
 const Fx := preload("res://scripts/fx.gd")
 const WorldData := preload("res://scripts/world_data.gd")
@@ -69,7 +69,9 @@ var _doors: Dictionary = {}       # 方向名 -> {"sprite", "label", "mat"}
 var _shop_msg_cd: float = 0.0
 
 var _enemies_alive: int = 0
-var _reward_ids: Array[String] = []
+# 海克斯三选一（D 部分）：当前展示的 3 个海克斯字典 + 每格是否已经刷新过
+var _reward_hexes: Array[Dictionary] = []
+var _reward_refreshed: Array[bool] = []
 
 # 镜头震动
 var _cam_base: Vector3 = Vector3(0.0, 16.5, 10.3)
@@ -96,6 +98,7 @@ func _ready() -> void:
 	_room_root.name = "Room"
 	add_child(_room_root)
 	hud.reward_chosen.connect(_on_reward_chosen)
+	hud.reward_refresh_requested.connect(_on_reward_refresh)
 	hud.restart_requested.connect(_show_weapon_select)
 	hud.weapon_chosen.connect(_on_weapon_chosen)
 	_show_weapon_select()
@@ -184,6 +187,8 @@ func _show_weapon_select() -> void:
 	_doors.clear()
 	dungeon = null
 	current_cell = Vector2i.ZERO
+	_reward_hexes.clear()
+	_reward_refreshed.clear()
 	state = State.WEAPON_SELECT
 	hud.hide_reward()
 	hud.hide_game_over()
@@ -230,6 +235,8 @@ func start_run(weapon_id: String = "sword") -> void:
 	floor_num = 1
 	kills = 0
 	coins = 0
+	_reward_hexes.clear()
+	_reward_refreshed.clear()
 	state = State.PLAYING
 	hud.hide_reward()
 	hud.hide_game_over()
@@ -837,15 +844,20 @@ func _on_player_dash(pos: Vector3, dir: Vector3, flip: bool) -> void:
 
 func _on_enemy_died(enemy) -> void:
 	kills += 1
-	# 击杀掉金币
+	# 击杀掉金币（海克斯「财富猎手」会让金币 ×1.5）
 	var drop: int = 2 + int((WorldData.layer_index(floor_num) - 1) * 0.5)
 	if enemy.is_miniboss:
 		drop = 8
 	elif enemy.is_big_boss:
 		drop = 15
+	if is_instance_valid(player) and player.coin_mult != 1.0:
+		drop = int(round(float(drop) * player.coin_mult))
 	coins += drop
 	hud.set_coins(coins)
 	Fx.popup(self, enemy.global_position, "+%d 金币" % drop, Color(1.0, 0.85, 0.35), 42)
+	# 海克斯「财富猎手」：击杀回血
+	if is_instance_valid(player) and player.alive and player.kill_heal > 0.0:
+		player.heal(player.kill_heal)
 
 	_enemies_alive = maxi(_enemies_alive - 1, 0)
 	hud.set_enemies(_enemies_alive)
@@ -860,27 +872,50 @@ func _on_room_cleared() -> void:
 	_update_doors()
 	hud.set_map(dungeon, current_cell)
 	if room["type"] == Dungeon.TYPE_BOSS:
-		hud.set_prompt("BOSS 已被击败 · 选择一项强化后进入下一小层")
+		hud.set_prompt("BOSS 已被击败 · 选择一张海克斯后进入下一小层")
 		_open_reward()
 	else:
 		hud.set_prompt("房间已清空 · 房门已开启，走近门前往相邻房间")
 		Fx.ring_burst(self, player.position, 1.6, Color(0.6, 1.0, 0.7), 0.4, 0.3)
 
 
+## 打开海克斯三选一面板：每次抽 3 个互不重复的海克斯，每格各能刷新 1 次
 func _open_reward() -> void:
 	state = State.REWARD
 	await get_tree().create_timer(0.45).timeout
 	if state != State.REWARD:
 		return
-	_reward_ids = Upgrades.roll(3)
-	hud.show_reward(Upgrades.describe(_reward_ids))
+	_reward_hexes = Hexes.roll(floor_num, 3)
+	_reward_refreshed = []
+	for i in _reward_hexes.size():
+		_reward_refreshed.append(false)
+	hud.show_reward(_reward_hexes, _reward_refreshed)
+
+
+## 刷新第 index 格海克斯（每格只能刷 1 次；不会降档、不会与原来/另两格重复）
+func _on_reward_refresh(index: int) -> void:
+	if state != State.REWARD or index < 0 or index >= _reward_hexes.size():
+		return
+	if index < _reward_refreshed.size() and _reward_refreshed[index]:
+		return
+	var exclude: Array[String] = []
+	for i in _reward_hexes.size():
+		if i != index:
+			exclude.append(String(_reward_hexes[i]["id"]))
+	var new_hex: Dictionary = Hexes.refresh(floor_num, _reward_hexes[index], exclude)
+	_reward_hexes[index] = new_hex
+	if index < _reward_refreshed.size():
+		_reward_refreshed[index] = true
+	hud.refresh_reward_card(index, new_hex)
 
 
 func _on_reward_chosen(index: int) -> void:
-	if state != State.REWARD or index < 0 or index >= _reward_ids.size():
+	if state != State.REWARD or index < 0 or index >= _reward_hexes.size():
 		return
-	Upgrades.apply(player, _reward_ids[index])
+	Hexes.apply(player, String(_reward_hexes[index]["id"]))
 	hud.hide_reward()
+	_reward_hexes.clear()
+	_reward_refreshed.clear()
 	if floor_num >= WorldData.total_floors():
 		# 打败了最后一个大层的大BOSS：通关
 		state = State.GAME_OVER

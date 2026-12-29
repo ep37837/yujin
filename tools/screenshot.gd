@@ -1,6 +1,6 @@
 extends SceneTree
-## 开发自检脚本（C 版 · 2.5D 关卡）：自动启动游戏并走一遍「武器选择 → 战斗房（清怪/大招/开门）→ 宝箱房 →
-## 商店房 → 大BOSS 房 → 三选一强化 → 通关结算」并截图，保存到系统临时目录。
+## 开发自检脚本（D 版 · 2.5D 关卡 + 海克斯）：自动启动游戏并走一遍「武器选择 → 战斗房（清怪/大招/开门）→ 宝箱房 →
+## 商店房 → 大BOSS 房 → 海克斯三选一（刷新一格）→ 通关结算」并截图，保存到系统临时目录。
 ## 用法（项目根目录下）：
 ##   godot --path . -s res://tools/screenshot.gd
 
@@ -112,11 +112,14 @@ func _run() -> void:
 		await physics_frame
 	await _shot(out_dir, "ember_boss.png", "boss")
 
-	# ⑧ 击败大BOSS → 三选一强化面板
+	# ⑧ 击败大BOSS → 海克斯三选一面板（先刷新第 2 张，展示「已刷新」状态）
 	for e in get_nodes_in_group("enemies"):
 		e.take_damage(99999999.0)
 	await create_timer(0.8).timeout
 	for i in 4:
+		await process_frame
+	main._on_reward_refresh(1)
+	for i in 10:
 		await process_frame
 	await _shot(out_dir, "ember_reward.png", "reward")
 	main._on_reward_chosen(0)
@@ -138,5 +141,14 @@ func _run() -> void:
 	for i in 6:
 		await process_frame
 	await _shot(out_dir, "ember_victory.png", "victory")
+
+	# ⑩ 海克斯三档卡片展示（蓝 / 紫 / 金 各一张，仅用于看样式）
+	var Hexes = load("res://scripts/hexes.gd")
+	main.hud.hide_game_over()
+	main.hud.show_reward([Hexes.find("b_swift"), Hexes.find("p_guard"), Hexes.find("g_ember")], [false, true, false])
+	for i in 6:
+		await process_frame
+	await _shot(out_dir, "ember_hex_tiers.png", "hex_tiers")
+	main.hud.hide_reward()
 
 	quit()

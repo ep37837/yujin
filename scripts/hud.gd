@@ -1,12 +1,14 @@
 extends CanvasLayer
-## 界面层：血条 / 蓝条 / 能量条、武器与招式提示、防御与防反状态、武器选择面板、三选一强化面板、结算面板
+## 界面层：血条 / 蓝条 / 能量条、武器与招式提示、防御与防反状态、武器选择面板、海克斯三选一面板、结算面板
 ## 全部用代码创建控件，方便后续直接改样式
 
 signal reward_chosen(index: int)
+signal reward_refresh_requested(index: int)
 signal restart_requested
 signal weapon_chosen(id: String)
 
 const MinimapScript := preload("res://scripts/minimap.gd")
+const HexesScript := preload("res://scripts/hexes.gd")
 
 var _root: Control
 var _font: SystemFont
@@ -30,7 +32,8 @@ var _weapon_layer: ColorRect
 var _weapon_box: VBoxContainer
 
 var _reward_layer: ColorRect
-var _reward_box: VBoxContainer
+var _reward_box: HBoxContainer
+var _reward_cards: Array = []     # 每张海克斯卡片的控件引用（见 show_reward）
 
 var _over_layer: ColorRect
 var _over_title: Label
@@ -242,7 +245,7 @@ func _build_weapon_select_panel() -> void:
 
 func _build_reward_panel() -> void:
 	_reward_layer = ColorRect.new()
-	_reward_layer.color = Color(0.02, 0.03, 0.06, 0.74)
+	_reward_layer.color = Color(0.02, 0.03, 0.06, 0.8)
 	_reward_layer.mouse_filter = Control.MOUSE_FILTER_STOP
 	_root.add_child(_reward_layer)
 	_reward_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -252,21 +255,21 @@ func _build_reward_panel() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 14)
+	vbox.add_theme_constant_override("separation", 10)
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	center.add_child(vbox)
 
 	var title := Label.new()
-	title.text = "本层已清空 · 选择一项强化"
+	title.text = "BOSS 已击败 · 选择一张海克斯"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 36)
+	title.add_theme_font_size_override("font_size", 34)
 	title.add_theme_color_override("font_color", Color(0.98, 0.92, 0.7))
 	vbox.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "点击卡片，或按键盘 1 / 2 / 3"
+	sub.text = "蓝阶 → 紫阶 → 金阶 稀有度与强度递增 ｜ 每张牌可刷新 1 次（刷新不降档，可能升档） ｜ 点击选择，或按 1 / 2 / 3"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_font_size_override("font_size", 18)
+	sub.add_theme_font_size_override("font_size", 17)
 	sub.add_theme_color_override("font_color", Color(0.65, 0.72, 0.86))
 	vbox.add_child(sub)
 
@@ -274,8 +277,9 @@ func _build_reward_panel() -> void:
 	spacer.custom_minimum_size = Vector2(0, 8)
 	vbox.add_child(spacer)
 
-	_reward_box = VBoxContainer.new()
-	_reward_box.add_theme_constant_override("separation", 14)
+	_reward_box = HBoxContainer.new()
+	_reward_box.add_theme_constant_override("separation", 20)
+	_reward_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	vbox.add_child(_reward_box)
 
 	_reward_layer.visible = false
@@ -322,10 +326,10 @@ func _build_gameover_panel() -> void:
 	_over_layer.visible = false
 
 
-func _style_button(btn: Button) -> void:
+func _style_button(btn: Button, accent: Color = Color(0.35, 0.55, 0.8)) -> void:
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = Color(0.13, 0.17, 0.28, 0.96)
-	normal.border_color = Color(0.35, 0.55, 0.8)
+	normal.border_color = accent
 	normal.set_border_width_all(2)
 	normal.set_corner_radius_all(12)
 	normal.content_margin_left = 20
@@ -334,8 +338,8 @@ func _style_button(btn: Button) -> void:
 	normal.content_margin_bottom = 10
 
 	var hover: StyleBoxFlat = normal.duplicate()
-	hover.bg_color = Color(0.2, 0.3, 0.48, 0.98)
-	hover.border_color = Color(0.6, 0.82, 1.0)
+	hover.bg_color = Color(accent.r * 0.28 + 0.1, accent.g * 0.28 + 0.1, accent.b * 0.28 + 0.1, 0.98)
+	hover.border_color = accent.lerp(Color.WHITE, 0.35)
 
 	var pressed: StyleBoxFlat = normal.duplicate()
 	pressed.bg_color = Color(0.09, 0.12, 0.2, 0.98)
@@ -458,21 +462,127 @@ func hide_weapon_select() -> void:
 	_weapon_layer.visible = false
 
 
-func show_reward(items: Array) -> void:
+## 海克斯卡片底框：按档位着色（蓝 / 紫 / 金）
+func _make_hex_card_style(tier: int) -> StyleBoxFlat:
+	var col: Color = HexesScript.tier_color(tier)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(col.r * 0.17 + 0.025, col.g * 0.17 + 0.025, col.b * 0.17 + 0.04, 0.97)
+	sb.border_color = col
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(14)
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	sb.content_margin_top = 14
+	sb.content_margin_bottom = 14
+	return sb
+
+
+## 海克斯三选一面板：items 为 3 个海克斯字典（id/name/desc/tier），refreshed 标记哪些格已经刷新过
+func show_reward(items: Array, refreshed: Array = []) -> void:
+	_reward_cards.clear()
 	for c in _reward_box.get_children():
 		_reward_box.remove_child(c)
 		c.queue_free()
 	for i in items.size():
 		var item: Dictionary = items[i]
-		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(640, 66)
-		btn.text = "%d.  %s   ——   %s" % [i + 1, item["name"], item["desc"]]
-		btn.focus_mode = Control.FOCUS_NONE
-		btn.add_theme_font_size_override("font_size", 23)
-		_style_button(btn)
-		btn.pressed.connect(_on_reward_button.bind(i))
-		_reward_box.add_child(btn)
+		var tier: int = int(item.get("tier", 0))
+		var col: Color = HexesScript.tier_color(tier)
+
+		var panel := PanelContainer.new()
+		panel.custom_minimum_size = Vector2(300, 348)
+		panel.add_theme_stylebox_override("panel", _make_hex_card_style(tier))
+		_reward_box.add_child(panel)
+
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 8)
+		panel.add_child(vb)
+
+		var tier_label := Label.new()
+		tier_label.text = "【%s】" % HexesScript.tier_name(tier)
+		tier_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tier_label.add_theme_font_size_override("font_size", 18)
+		tier_label.add_theme_color_override("font_color", col)
+		vb.add_child(tier_label)
+
+		var name_label := Label.new()
+		name_label.text = String(item.get("name", ""))
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_label.add_theme_font_size_override("font_size", 32)
+		name_label.add_theme_color_override("font_color", col.lerp(Color.WHITE, 0.5))
+		vb.add_child(name_label)
+
+		var line := ColorRect.new()
+		line.color = Color(col.r, col.g, col.b, 0.45)
+		line.custom_minimum_size = Vector2(0, 2)
+		vb.add_child(line)
+
+		var desc := Label.new()
+		desc.text = String(item.get("desc", ""))
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		desc.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		desc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		desc.add_theme_font_size_override("font_size", 20)
+		desc.add_theme_color_override("font_color", Color(0.93, 0.94, 0.97))
+		vb.add_child(desc)
+
+		var pick := Button.new()
+		pick.text = "选择这张牌（%d）" % (i + 1)
+		pick.custom_minimum_size = Vector2(0, 52)
+		pick.focus_mode = Control.FOCUS_NONE
+		pick.add_theme_font_size_override("font_size", 22)
+		_style_button(pick, col)
+		pick.pressed.connect(_on_reward_button.bind(i))
+		vb.add_child(pick)
+
+		var rb := Button.new()
+		rb.text = "刷新（剩 1 次）"
+		rb.custom_minimum_size = Vector2(0, 42)
+		rb.focus_mode = Control.FOCUS_NONE
+		rb.add_theme_font_size_override("font_size", 17)
+		_style_button(rb)
+		rb.pressed.connect(_on_refresh_button.bind(i))
+		vb.add_child(rb)
+
+		var already: bool = i < refreshed.size() and bool(refreshed[i])
+		if already:
+			rb.disabled = true
+			rb.text = "已刷新"
+		_reward_cards.append({
+			"panel": panel,
+			"tier_label": tier_label,
+			"name_label": name_label,
+			"desc_label": desc,
+			"pick_btn": pick,
+			"refresh_btn": rb,
+		})
 	_reward_layer.visible = true
+
+
+## 刷新某一格海克斯卡片：换成新的档位颜色 / 名称 / 描述，并把刷新按钮置灰成「已刷新」
+func refresh_reward_card(index: int, item: Dictionary) -> void:
+	if index < 0 or index >= _reward_cards.size():
+		return
+	var card: Dictionary = _reward_cards[index]
+	var tier: int = int(item.get("tier", 0))
+	var col: Color = HexesScript.tier_color(tier)
+	var panel: PanelContainer = card["panel"]
+	panel.add_theme_stylebox_override("panel", _make_hex_card_style(tier))
+	var tl: Label = card["tier_label"]
+	tl.text = "【%s】" % HexesScript.tier_name(tier)
+	tl.add_theme_color_override("font_color", col)
+	var nl: Label = card["name_label"]
+	nl.text = String(item.get("name", ""))
+	nl.add_theme_color_override("font_color", col.lerp(Color.WHITE, 0.5))
+	(card["desc_label"] as Label).text = String(item.get("desc", ""))
+	var rb: Button = card["refresh_btn"]
+	rb.disabled = true
+	rb.text = "已刷新"
+	# 换牌小动画：缩一下弹回来
+	panel.pivot_offset = panel.size * 0.5
+	panel.scale = Vector2(0.9, 0.9)
+	var tw := panel.create_tween()
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func hide_reward() -> void:
@@ -504,6 +614,10 @@ func _on_reward_button(index: int) -> void:
 	reward_chosen.emit(index)
 
 
+func _on_refresh_button(index: int) -> void:
+	reward_refresh_requested.emit(index)
+
+
 func _process(_delta: float) -> void:
 	var p = get_tree().get_first_node_in_group("player")
 	if p == null:
@@ -522,7 +636,7 @@ func _process(_delta: float) -> void:
 	# 防御 / 防反状态
 	var gtext := ""
 	if p.counter_ready():
-		gtext = "防反就绪！下一次攻击伤害 ×1.8"
+		gtext = "防反就绪！下一次攻击伤害 ×%.1f" % p.counter_mult
 	elif p.is_guarding:
 		gtext = "防御中：可挡蓝光攻击（红光只能闪避）"
 	if gtext != _guard_text:

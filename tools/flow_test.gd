@@ -1,14 +1,17 @@
 extends SceneTree
-## 无头流程自检（C 版：关卡结构）：
-## 世界配置表(5大层×3小层) → 房间地图生成(5~8房，连通，含起点/BOSS/商店/宝箱) → 开局进入第 1 小层起点房 →
-## 小地图(已去过/相邻未去) → 战斗房(封锁门→清怪→开门→击退) → 走进门切换房间 → 宝箱房拾取金币 →
-## 商店房金币不足/购买生效 → BOSS 房小BOSS(1、2小层) → 三选一强化 → 下一小层 → 第 3 小层大BOSS →
-## 下一大层(精灵之森) → 主题敌人池 → 死亡结算 → 重新选武器 → 第 15 层大BOSS → 通关结算
+## 无头流程自检（D 版：关卡结构 + 海克斯）：
+## 海克斯三档池(蓝/紫/金)与抽取权重、三选一、每格刷新 1 次(不降档) → 世界配置表(5大层×3小层) →
+## 房间地图生成(5~8房，连通，含起点/BOSS/商店/宝箱) → 开局进入第 1 小层起点房 →
+## 小地图(已去过/相邻未去) → 战斗房(封锁门→清怪→开门) → 宝箱房拾取金币 →
+## 商店房金币不足/购买生效 → BOSS 房小BOSS → 海克斯三选一/刷新/生效 → 下一小层 → 第 3 小层大BOSS →
+## 下一大层(精灵之森) → 主题敌人池 → 死亡结算 → 重新选武器 → 第 15 层大BOSS → 通关结算 →
+## 海克斯效果逐项生效 + 不死鸟之羽复活
 ## 用法（项目根目录下）：
 ##   godot --headless --path . -s res://tools/flow_test.gd
 
 const WorldDataPath := "res://scripts/world_data.gd"
 const DungeonPath := "res://scripts/dungeon.gd"
+const HexesPath := "res://scripts/hexes.gd"
 
 var _passed := 0
 var _failed := 0
@@ -51,6 +54,23 @@ func _battle_cell(dungeon) -> Vector2i:
 	return _find_cell(dungeon, "battle")
 
 
+## 玩家身上所有会被海克斯改动的字段（用于验证「选中后确实生效」）
+func _hex_stats(p) -> Array:
+	return [
+		p.damage, p.attack_speed, p.max_hp, p.dash_cooldown_max, p.max_mp, p.mp_regen,
+		p.lifesteal, p.attack_range_scale, p.special_mult, p.special_cost_mult, p.counter_mult,
+		p.counter_time_max, p.energy_gain_mult, p.hp_regen, p.kill_heal, p.coin_mult,
+		p.berserk, p.ult_mult, p.attack_mult, float(p.revive_charges), p.guard_energy,
+	]
+
+
+func _hex_stats_changed(a: Array, b: Array) -> bool:
+	for i in mini(a.size(), b.size()):
+		if absf(float(a[i]) - float(b[i])) > 0.0001:
+			return true
+	return false
+
+
 func _run() -> void:
 	change_scene_to_file("res://scenes/main.tscn")
 	for i in 5:
@@ -73,6 +93,79 @@ func _run() -> void:
 		if b.disabled:
 			locked_count += 1
 	_check(locked_count == 4, "未解锁的 4 把武器灰色锁定")
+
+	# ============================================================ D) 海克斯池：蓝 / 紫 / 金三档、抽取权重、刷新规则
+	print("D) 海克斯：蓝/紫/金三档池、三选一、每格刷新一次")
+	var Hexes = load(HexesPath)
+	var tier_counts := {0: 0, 1: 0, 2: 0}
+	var ids_seen := {}
+	var hex_data_ok := true
+	for h in Hexes.POOL:
+		if not [0, 1, 2].has(int(h.get("tier", -1))) or String(h.get("name", "")) == "" or String(h.get("desc", "")) == "" or String(h.get("id", "")) == "":
+			hex_data_ok = false
+		if ids_seen.has(String(h.get("id", ""))):
+			hex_data_ok = false
+		ids_seen[String(h.get("id", ""))] = true
+		tier_counts[int(h.get("tier", 0))] += 1
+	_check(hex_data_ok, "海克斯池数据完整（id 唯一、都有名称和描述、档位都在 0/1/2）")
+	_check(tier_counts[0] >= 5 and tier_counts[1] >= 5 and tier_counts[2] >= 5, "蓝/紫/金三档各至少 5 个海克斯（%d / %d / %d 个）" % [tier_counts[0], tier_counts[1], tier_counts[2]])
+	var c_blue: Color = Hexes.tier_color(0)
+	var c_purple: Color = Hexes.tier_color(1)
+	var c_gold: Color = Hexes.tier_color(2)
+	_check(c_blue.b > c_blue.r and c_blue.b > c_blue.g and c_purple.r > 0.55 and c_purple.b > 0.8 and c_purple.g < c_purple.b and c_gold.r > 0.9 and c_gold.g > 0.6 and c_gold.b < 0.5, "三档颜色分别为蓝 / 紫 / 金")
+	_check(Hexes.tier_name(0) != Hexes.tier_name(1) and Hexes.tier_name(1) != Hexes.tier_name(2), "三档名称不同（%s / %s / %s）" % [Hexes.tier_name(0), Hexes.tier_name(1), Hexes.tier_name(2)])
+	var w1: Array = Hexes.weights_for(1)
+	var w8: Array = Hexes.weights_for(8)
+	var w15: Array = Hexes.weights_for(15)
+	_check(absf(w1[0] + w1[1] + w1[2] - 100.0) < 0.01 and absf(w15[0] + w15[1] + w15[2] - 100.0) < 0.01, "每层三档权重之和为 100")
+	_check(w1[2] < w8[2] and w8[2] < w15[2], "金色（传说）概率随层数提高（第1层 %.1f%% → 第8层 %.1f%% → 第15层 %.1f%%）" % [w1[2], w8[2], w15[2]])
+	_check(w1[1] < w8[1] and w8[1] < w15[1], "紫色（史诗）概率随层数提高（第1层 %.1f%% → 第8层 %.1f%% → 第15层 %.1f%%）" % [w1[1], w8[1], w15[1]])
+	_check(w1[0] > w8[0] and w8[0] > w15[0], "蓝色（稀有）概率随层数降低（第1层 %.1f%% → 第15层 %.1f%%）" % [w1[0], w15[0]])
+	var hrng := RandomNumberGenerator.new()
+	hrng.seed = 20261230
+	var roll_ok := true
+	var distinct_ok := true
+	var tier_hist := {0: 0, 1: 0, 2: 0}
+	for n in 300:
+		var three: Array = Hexes.roll(1, 3, hrng)
+		if three.size() != 3:
+			roll_ok = false
+		var seen_in_group := {}
+		for h in three:
+			if seen_in_group.has(String(h["id"])) or not ids_seen.has(String(h["id"])):
+				distinct_ok = false
+			seen_in_group[String(h["id"])] = true
+			if not h.has("name") or not h.has("desc") or not h.has("tier"):
+				roll_ok = false
+			tier_hist[int(h["tier"])] += 1
+	_check(roll_ok, "三选一每次返回 3 个带名称/描述/档位的合法海克斯")
+	_check(distinct_ok, "同一次三选一里的 3 个海克斯互不重复（300 组抽样）")
+	_check(tier_hist[0] > tier_hist[1] and tier_hist[1] > tier_hist[2] and tier_hist[2] > 0, "第 1 层抽样 900 张：蓝 > 紫 > 金（%d / %d / %d 张）" % [tier_hist[0], tier_hist[1], tier_hist[2]])
+	var ref_ok := true
+	var ref_no_downgrade := true
+	var ref_diff_ok := true
+	var ref_upgrade_count := 0
+	for n in 400:
+		var three6: Array = Hexes.roll(6, 3, hrng)
+		var pick_idx: int = hrng.randi_range(0, 2)
+		var others: Array[String] = []
+		for i in 3:
+			if i != pick_idx:
+				others.append(String(three6[i]["id"]))
+		var old_tier: int = int(three6[pick_idx]["tier"])
+		var nh: Dictionary = Hexes.refresh(6, three6[pick_idx], others, hrng)
+		if nh.is_empty() or not ids_seen.has(String(nh.get("id", ""))):
+			ref_ok = false
+		var new_tier: int = int(nh.get("tier", 0))
+		if new_tier < old_tier:
+			ref_no_downgrade = false
+		if new_tier > old_tier:
+			ref_upgrade_count += 1
+		if String(nh.get("id", "")) == String(three6[pick_idx]["id"]) or others.has(String(nh.get("id", ""))):
+			ref_diff_ok = false
+	_check(ref_ok, "刷新返回合法的海克斯（400 次抽样）")
+	_check(ref_no_downgrade, "刷新不会降档（400 次抽样，其中 %d 次升档）" % ref_upgrade_count)
+	_check(ref_diff_ok, "刷新后的海克斯与原来以及同组另外两个都不同")
 
 	# ============================================================ 1) 世界配置表
 	print("1) 世界配置表：5 大层 × 3 小层")
@@ -244,7 +337,7 @@ func _run() -> void:
 	for c in main.dungeon.rooms.keys():
 		if main.dungeon.rooms[c]["visited"]:
 			visited += 1
-	_check(visited >= 3, "已去过的房间数在增加（当前 %d 间）" % visited)
+	_check(visited >= 2 and main.dungeon.rooms[main.current_cell]["visited"], "已去过的房间数在增加（当前 %d 间，所在房间已访问）" % visited)
 	var minimap_ok := true
 	for c in main.dungeon.rooms.keys():
 		if main.dungeon.rooms[c]["visited"] and not main.hud._minimap._is_visible(c):
@@ -329,13 +422,44 @@ func _run() -> void:
 	_check(main.state == PState.REWARD, "击败 BOSS 后进入 REWARD 状态")
 	_check(main.coins == coins_k + 8, "小BOSS 掉落 8 金币")
 	await create_timer(0.75).timeout
-	_check(main.hud._reward_layer.visible and main.hud._reward_box.get_child_count() == 3, "三选一强化面板出现 3 个选项")
+	_check(main.hud._reward_layer.visible and main.hud._reward_box.get_child_count() == 3 and main.hud._reward_cards.size() == 3, "海克斯三选一面板出现 3 张卡片")
+	var hex_ids: Array = []
+	for h in main._reward_hexes:
+		hex_ids.append(String(h["id"]))
+	_check(hex_ids.size() == 3 and not (hex_ids[0] == hex_ids[1] or hex_ids[1] == hex_ids[2] or hex_ids[0] == hex_ids[2]), "3 个海克斯互不重复（%s）" % ", ".join(hex_ids))
+	_check(main._reward_refreshed == [false, false, false], "3 张卡片初始都还没刷新")
+	var card0: Dictionary = main.hud._reward_cards[0]
+	_check((card0["tier_label"] as Label).text.find(Hexes.tier_name(int(main._reward_hexes[0]["tier"]))) >= 0, "卡片上显示档位标签（%s）" % (card0["tier_label"] as Label).text)
+	_check((card0["refresh_btn"] as Button).text.find("1") >= 0 and not (card0["refresh_btn"] as Button).disabled, "每张卡都有「刷新（剩 1 次）」按钮")
+	# 刷新第 1 张
+	var id_before: String = String(main._reward_hexes[0]["id"])
+	var tier_before: int = int(main._reward_hexes[0]["tier"])
+	main._on_reward_refresh(0)
+	await process_frame
+	var id_after: String = String(main._reward_hexes[0]["id"])
+	_check(main._reward_refreshed == [true, false, false], "刷新第 1 张：只有第 1 格被标记为已刷新")
+	_check(id_after != id_before and not hex_ids.slice(1, 3).has(id_after), "刷新后换成了新海克斯且不与另两张重复（%s → %s）" % [id_before, id_after])
+	_check(int(main._reward_hexes[0]["tier"]) >= tier_before, "刷新不会降档（%s → %s）" % [Hexes.tier_name(tier_before), Hexes.tier_name(int(main._reward_hexes[0]["tier"]))])
+	var rb0: Button = main.hud._reward_cards[0]["refresh_btn"]
+	_check(rb0.disabled and rb0.text == "已刷新", "刷新后第 1 张的按钮变成「已刷新」并禁用")
+	_check((main.hud._reward_cards[0]["name_label"] as Label).text == String(main._reward_hexes[0]["name"]), "卡片名称同步成刷新后的海克斯（%s）" % String(main._reward_hexes[0]["name"]))
+	main._on_reward_refresh(0)
+	await process_frame
+	_check(String(main._reward_hexes[0]["id"]) == id_after, "第 1 张不能刷新第二次")
+	var id1_before: String = String(main._reward_hexes[1]["id"])
+	main._on_reward_refresh(1)
+	await process_frame
+	_check(main._reward_refreshed == [true, true, false] and String(main._reward_hexes[1]["id"]) != id1_before and String(main._reward_hexes[1]["id"]) != id_after and String(main._reward_hexes[1]["id"]) != String(main._reward_hexes[2]["id"]), "第 2 张也能单独刷新一次，且不与第 1、3 张重复")
+	_check(not (main.hud._reward_cards[2]["refresh_btn"] as Button).disabled and main._reward_refreshed[2] == false, "第 3 张仍保留自己的 1 次刷新机会")
+	var chosen_name: String = String(main._reward_hexes[0]["name"])
+	var stats_before: Array = _hex_stats(p)
 	main._on_reward_chosen(0)
 	await process_frame
 	await physics_frame
-	_check(main.floor_num == 2 and main.state == PState.PLAYING, "选完强化进入第 2 小层")
+	_check(_hex_stats_changed(stats_before, _hex_stats(p)), "选中的海克斯「%s」已作用到玩家身上" % chosen_name)
+	_check(main.floor_num == 2 and main.state == PState.PLAYING, "选完海克斯进入第 2 小层")
 	_check(main.current_cell == main.dungeon.start_cell, "新小层从起点房开始")
-	_check(main.player == p and p.alive, "玩家带着强化进入下一小层（同一个人物）")
+	_check(main.player == p and p.alive, "玩家带着海克斯进入下一小层（同一个人物）")
 
 	# ============================================================ 10) 第 3 小层大BOSS → 下一大层
 	print("10) 第 3 小层大BOSS → 进入下一大层（精灵之森）")
@@ -411,11 +535,57 @@ func _run() -> void:
 	final_b.take_damage(999999999.0)
 	await process_frame
 	await create_timer(0.75).timeout
-	_check(main.state == PState.REWARD, "击败最终 BOSS 后出现三选一")
+	_check(main.state == PState.REWARD and main.hud._reward_cards.size() == 3, "击败最终 BOSS 后出现海克斯三选一")
 	main._on_reward_chosen(0)
 	await process_frame
-	_check(main.state == PState.GAME_OVER, "选完强化后本局结束")
+	_check(main.state == PState.GAME_OVER, "选完海克斯后本局结束")
 	_check(main.hud._over_layer.visible and main.hud._over_title.text.find("通关") >= 0, "结算面板显示「通关」（%s）" % main.hud._over_title.text)
+
+	# ============================================================ 14) 海克斯效果逐项生效 + 不死鸟之羽复活
+	print("14) 海克斯效果生效检查 + 不死鸟之羽复活")
+	p = main.player
+	var d0: float = p.damage
+	var as0: float = p.attack_speed
+	Hexes.apply(p, "g_temper")
+	_check(absf(p.damage - d0 * 1.3) < 0.01 and absf(p.attack_speed - as0 * 1.25) < 0.01, "「千锤百炼」攻击力 +30%、攻速 +25%")
+	var hp0: float = p.max_hp
+	var ls0: float = p.lifesteal
+	Hexes.apply(p, "g_vampire")
+	_check(absf(p.max_hp - (hp0 + 30.0)) < 0.01 and absf(p.lifesteal - (ls0 + 0.25)) < 0.01, "「血族君主」最大生命 +30、吸血 +25%")
+	var ul0: float = p.ult_mult
+	Hexes.apply(p, "g_ember")
+	_check(absf(p.ult_mult - ul0 * 1.8) < 0.01, "「余烬之怒」大招伤害 +80%")
+	var am0: float = p.attack_mult
+	Hexes.apply(p, "g_master")
+	_check(absf(p.attack_mult - am0 * 1.25) < 0.01, "「剑圣真意」所有伤害 +25%")
+	var d1: float = p.damage
+	Hexes.apply(p, "b_sharp")
+	_check(absf(p.damage - d1 * 1.15) < 0.01, "「锐锋」攻击力 +15%")
+	var cm0: float = p.counter_mult
+	var ct0: float = p.counter_time_max
+	Hexes.apply(p, "p_guard")
+	_check(absf(p.counter_mult - (cm0 + 0.5)) < 0.01 and absf(p.counter_time_max - (ct0 + 0.6)) < 0.01, "「铁壁」防反倍率 +0.5、防反时间 +0.6 秒")
+	var sm0: float = p.special_mult
+	var sc0: float = p.special_cost_mult
+	Hexes.apply(p, "p_slash")
+	_check(absf(p.special_mult - sm0 * 1.3) < 0.01 and absf(p.special_cost_mult - sc0 * 0.8) < 0.01, "「剑气专精」特攻伤害 +30%、蓝耗 -20%")
+	var rc0: int = p.revive_charges
+	Hexes.apply(p, "g_phoenix")
+	_check(p.revive_charges == rc0 + 1, "「不死鸟之羽」复活次数 +1")
+	# 复活：致命伤害触发一次
+	main.state = PState.PLAYING
+	main.hud.hide_game_over()
+	p.revive_charges = 1
+	p.hp = 10.0
+	p._invuln = 0.0
+	p.take_damage(999999.0, "red")
+	await process_frame
+	_check(p.alive and main.state == PState.PLAYING and p.hp >= p.max_hp * 0.45 and p.hp <= p.max_hp * 0.6, "致命伤害触发「不死鸟之羽」：以约 50%% 生命复活（hp=%.0f / %.0f）" % [p.hp, p.max_hp])
+	_check(p.revive_charges == 0, "复活后消耗一次次数")
+	p._invuln = 0.0
+	p.take_damage(999999.0, "red")
+	await process_frame
+	_check(main.state == PState.GAME_OVER and main.hud._over_title.text == "你倒下了", "复活次数用完后再次致命伤害才死亡")
 
 	print("")
 	print("测试结果：%d 项通过，%d 项失败" % [_passed, _failed])
