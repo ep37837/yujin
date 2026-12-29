@@ -1,6 +1,6 @@
 # 余烬
 
-一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），主角用朝向相机的 `Sprite3D` 精灵，**怪物已换成真正的 3D 模型**（可转向 + 骨骼动画，暂定占位模型，缺失时自动回退到 `Sprite3D` 贴图），移动与战斗判定都在 XZ 水平面上进行。**局内房间已布置 5 大层 × 4 房型共 20 张《哈迪斯》式手绘场景背景**（粗黑墨线 + 平涂赛璐璐，见「局内手绘场景背景」一节）。
+一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），主角用朝向相机的 `Sprite3D` 精灵，**怪物已换成真正的 3D 模型**（可转向 + 骨骼动画，暂定占位模型，缺失时自动回退到 `Sprite3D` 贴图），移动与战斗判定都在 XZ 水平面上进行。**局内房间采用「2D 手绘底图 + 3D 立体建筑」**：5 大层的手绘场景铺满全屏（粗黑墨线 + 平涂赛璐璐），地上再叠一层按主角 2.35m 校准的 3D 柱廊/火盆/宝箱台/木摊位/BOSS 巨门来撑起纵深（见「局内场景」一节）。
 一局流程：**主菜单 → 局外营地**（5 层营地，和 5 个大层一一对应；可和 NPC 互动成长、在商店买武器、用传送石碑在已打通的层间传送、走进「远征之门」出征）→ 开局五选一武器 → 每个「小层」是一张以撒式网格房间地图（5~8 间房，右上角小地图）→ 清空战斗房开门、逛商店/宝箱房 → 打到最深处 BOSS 房 → 三选一**海克斯**（蓝/紫/金三档，每格可刷新一次）→ 下一小层；每 3 个小层进入下一个大层，5 个大层依次为王国、精灵之森、矮人国、女巫谷、魔王城，打完魔王城大 BOSS 即通关。每局结束（死亡 / 通关 / 暂停中返回营地）本局剩余金币会存入营地，进度的读写见下方「存档与局外营地（E 部分）」。
 
 ![主菜单](docs/screenshots/title.png)
@@ -97,22 +97,25 @@
 |---|---|
 | ![海克斯](docs/screenshots/reward.png) | ![通关](docs/screenshots/victory.png) |
 
-### 局内 3D 手绘场景（5 大层 × 4 房型）
+### 局内场景：2D 手绘底图 + 3D 立体建筑（5 大层 × 4 房型）
 
-局内每个房间是一间**真 3D 房间**（28×15m 的 3D 地板 + 四面 3D 墙体 + 倾斜俯视相机），上面铺/挂了按「大层 + 房型」从 20 张手绘概念图拆出来的手绘贴图和布景（`assets/scenes3d/`，粗黑墨线 + 平涂赛璐璐 + 硬边阴影，构图参考《哈迪斯》）：
+局内每个房间的**主画面是铺满全屏的 2D 手绘场景**（保留《哈迪斯》式粗黑墨线 + 平涂赛璐璐观感，相机为原 (0, 16.5, 10.3) / -58° 斜俯视），再在地面上叠加一层**纯 3D 赛璐璐建筑**（`scripts/room_props.gd`，硬边明暗 + 墨线描边 + 贴地阴影/火光，尺寸全部按主角 2.35m 校准），让 2D 场景有真正的纵深和立体感：
 
 ![5 大层 × 4 房型局内实机场景总览（从上到下：王国 / 精灵之森 / 矮人国 / 女巫谷 / 魔王城；从左到右：战斗 / 宝箱 / 商店 / 最终BOSS）](docs/screenshots/scene_overview.jpg)
 
-- **做法（`scripts/main.gd`）**：`_setup_scene3d()` 建远墙幕布 `_mural` 和房型中央布景 `_piece`；每次进房（`_enter_room()` 先建门，再调 `_apply_room_backdrop(theme, rtype)`）：
-  - **地板**：`Floor` 仍是真 3D 平面，贴本层概念图经透视展开的**俯视地贴** `assets/scenes3d/floor_{id}.jpg`（1600×860，28:15，圆形纹章在 3D 地板上保持圆形；受 3D 光照与角色/岩石实体/阴影影响）。
-  - **墙体**：四面墙都是真 3D 盒子（碰撞不变，墙高从 2.4m 加高到 5.6m 形成封闭房间；**近端南墙只留 0.35m 高的剖切矮边**，像《哈迪斯》那样不挡镜头，碰撞体仍是全高），墙身/墙顶压边按大层配色（`THEME_SCENE`：王国蓝、精灵绿、矮人棕、女巫蓝紫、魔王暗红）。
-  - **远墙手绘墙幕**：`assets/scenes3d/wall_{id}.png`（1100×258，带羽化透明边）挂在远墙前（20m 宽、保持原画比例），补上各层的拱门/火炬/旗帜等背景建筑。
-  - **房型中央布景**：宝箱房 / 商店房 / BOSS 房在后方各摆一张该房型概念图的主视觉透明布景 `assets/scenes3d/{id}_{treasure|shop|boss}.png`，世界高度按主角 2.35m 立绘校准：宝箱房 **2.3m**（箱子约 1.2m）、商店房 **3.4m**（摊位柜台约 0.8~0.9m、摊主约 2m）、BOSS 房 **4.15m**（传送门/王座主视觉）；战斗房和起点房不摆布景。若北边有门，宝箱/商店布景会横向挪 ±5.2m，不被正中的门挡住。
-  - **相机**：从原来的 (0, 16.5, 10.3) / -58° 改为 **(0, 13.63, 16.24) / -40°**（约 40° 3/4 斜俯视，比原来露出更多 3D 墙面；玩家屏幕大小约 94px，接近原来的 100px）；角色/怪物/门/宝箱结晶/商店商品/特效仍在原 3D 空间按原 XZ 坐标判定，玩法不变。开局「选择武器」界面用王国战斗房场景。
-- **透明顺序**：墙幕材质 `render_priority = -1`（先画、最靠后），中央布景 `0`（压在墙幕上）；北门是 Alpha Cut 不透明体，在布景前方时正常挡住布景。缺素材时 `_apply_room_backdrop()` 返回 `false`，退回原 64×64 深蓝地砖平铺 + 纯色墙（`_apply_scene_fallback()`），隐藏墙幕和布景。
-- **素材约定**：20 张 1920×1080 手绘母版仍在 `assets/backgrounds/{id}_{battle|treasure|shop|boss}.jpg`；`assets/scenes3d/` 是拆给 3D 用的成品（5 张地贴 JPG + 5 张墙幕 PNG + 15 张布景 PNG + `palette.json` 墙色表）。以后往 `world_data.gd :: THEMES` 加新大层，按 `floor_{id}.jpg / wall_{id}.png / {id}_treasure.png / {id}_shop.png / {id}_boss.png` 放齐 5 个文件即可生效。
-- **换图**：同名覆盖 `assets/scenes3d/` 下对应文件后让 Godot 重新导入即可；墙高/相机/布景高度/墙色集中在 `main.gd` 顶部 `WALL_HEIGHT / THEME_SCENE / PIECE_HEIGHT / PIECE_Z / WALL_MURAL_W` 与 `_setup_stage()`。
-- **自检与截图**：`tools/art_test.gd`（无头，268 项：25 张素材存在/尺寸、房型映射、逐大层逐房型切换地贴/墙幕/布景、布景高度与原画比例、布景贴地、缺图回退）；`tools/scene_gallery.gd`（开窗口，把 5 大层 × 4 房型在游戏里逐个走一遍并截图到系统临时目录 `ember_scenes/`，附带 20/20 场景键核对）。
+- **2D 手绘底图（`scripts/main.gd`）**：`_setup_backdrop()` 在相机前 40m 挂一块无光照大平面 `SceneBackdrop`，贴 `assets/backgrounds/{id}_{battle|boss}.jpg`（1920×1080，`scale 1.32 / top -228` 把原画地面线对到可走区域远端，角色/建筑看起来就站在原画地面上）；启用底图时隐藏 3D 地砖与墙体网格（碰撞体保留）。
+  - **战斗 / 起点房**：大层战斗房底图 + 3D **柱廊**（近景左右大柱 + 中景两柱 + 后景两根断柱，共 6 根，高 3.4~4.2m）+ 2 个 3D **火盆**（火盆台 + 跳动火苗 + 地面暖光）。
+  - **宝箱房**：大层战斗房底图（偏暖染色）+ 3D **双层石台 + 宝箱**（金包边、拱形箱盖、发光锁扣，高约 1.2m，与主角比例正确）+ 两侧金火盆。
+  - **商店房**：大层战斗房底图（偏冷染色）+ 3D **木摊位**（柜台 / 条纹雨棚 / 菱形徽记 / 货架药水瓶 / 吊灯 / 木箱木桶，高约 3.2m；有北门时摊位自动右移到 x=5.4 不挡门）+ 两侧火盆。
+  - **BOSS 房**：大层 BOSS 房底图（远景巨门 / 祭坛）+ 3D **环形巨门 BossGate**（总高约 4.9m，带符文环、拱石、发光宝石、双柱旗幡）+ 2 个大号火盆 + 地面法阵光晕。
+- **为什么宝箱房 / 商店房不再整张铺自己的原画**：那两张原画里宝箱 / 摊主是近景大主体（整张铺满时宝箱 / 摊主比主角大好几倍、比例失调）；现在房型主视觉改由按主角比例校准的 3D 宝箱 / 木摊位承担，20 张原画母版都保留在 `assets/backgrounds/` 作设定图。
+- **3D 建筑（`scripts/room_props.gd`）**：
+  - 5 套大层配色 `PALETTES`（王国蓝灰 / 精灵苔绿 / 矮人褐石 / 女巫紫蓝 / 魔王暗红），每种包含 `stone / stone_light / stone_dark / wood / wood_light / cloth / cloth_light / accent / flame / flame_core / glow`。
+  - 材质 `assets/shaders/toon_prop.gdshader`（固定方向光 3 档硬边明暗，不依赖场景灯光）+ `toon_outline.gdshader`（`cull_front` 背面外扩 0.085m 墨线描边，作为 `next_pass`）；火苗缩放跳动、地面光晕呼吸在 `RoomProps._process()` 里做。
+  - 石柱 / 火盆 / 摊位 / 宝箱台 / 巨门台基 / 木箱带 layer 1 碰撞体（角色和弹幕不能穿模）；`RoomProps.apply(theme_id, room_type, has_north)` 每次进房时重建，`feature` / `prop_count(kind)` / `main_building()` 供自检用。
+- **缺图回退**：找不到底图时 `_apply_room_backdrop()` 返回 false，隐藏背景板与 3D 建筑，退回原 64×64 地砖 + 纯色墙。
+- **素材约定**：20 张 1920×1080 手绘母版在 `assets/backgrounds/{id}_{battle|treasure|shop|boss}.jpg`（游戏内目前用 `{id}_battle.jpg` 与 `{id}_boss.jpg`；换图同名覆盖即可生效）。
+- **自检与截图**：`tools/art_test.gd`（无头 315 项：20 张母版存在 / 尺寸、房型→底图映射、5 套配色、逐大层逐房型底图与 3D 建筑切换、宝箱 / 摊位 / BOSS 门高度按主角比例校准、商店北门避让、缺图回退）；`tools/scene_gallery.gd`（开窗口，5 大层 × 4 房型逐个进房截图到系统临时目录 `ember_scenes/`，20/20 核对底图 + 3D 建筑）。
 
 ### 存档、主菜单与局外营地（E 部分）
 
@@ -252,7 +255,7 @@
 
 ### 2.5D 与底层（A 部分）
 
-- **2.5D 场景（路线 A）**：`Node3D` 主场景、四周 3D 墙体（碰撞用）、方向光 + 环境光、`Camera3D` 斜俯视（y=16.5、z=10.3，俯角 58°，FOV 46）。**现在每个房间的视觉由手绘场景背景板提供**（见「局内手绘场景背景」），原来的 `PlaneMesh` 地砖（地砖贴图平铺）和墙体网格只在缺图回退时显示。
+- **2.5D 场景（路线 A）**：`Node3D` 主场景、四周 3D 墙体（碰撞用）、方向光 + 环境光、`Camera3D` 斜俯视（y=16.5、z=10.3，俯角 58°，FOV 46）。**每个房间的 2D 手绘底图 + 3D 建筑见「局内场景：2D 手绘底图 + 3D 立体建筑」**，原来的 `PlaneMesh` 地砖和墙体网格只在缺图回退时显示。
 - **三选一海克斯**：已替换掉旧版的 8 种简单强化，见上文「海克斯（D 部分）」。
 - **死亡结算**：显示到达层数、击杀数与金币，并把本局金币存入营地；可重开（回到武器选择、局内属性重置，局外成长保留）或「返回营地」。
 
@@ -294,18 +297,18 @@
 │   ├── hub.gd             # 局外场景：搭建舞台、按层生成交互点、WASD 移动与 E 就近交互、传送/祭坛/NPC/商店对话逻辑
 │   ├── title.gd           # 主菜单：标题、生涯统计、进入营地 / 重置存档（二次确认）/ 退出
 │   ├── economy.gd         # 金币经济配置表（F 部分）：击杀/清房/宝箱/首通/通关奖励数值、局内商店商品表、明细显示顺序
+│   ├── room_props.gd      # 局内 3D 建筑：5 套大层配色 + 柱廊/火盆/石台宝箱/木摊位/BOSS 环形巨门，按主角 2.35m 校准
 ├── assets/sprites/        # 精灵贴图（透明 PNG）：主角、场景物件、怪物回退贴图
-├── assets/backgrounds/    # 局内手绘场景母版（1920×1080 JPG，20 张）：{kingdom|elf|dwarf|witch|demon}_{battle|treasure|shop|boss}.jpg
-├── assets/scenes3d/       # 局内 3D 场景成品素材：floor_{id}.jpg(5) 俯视地贴 + wall_{id}.png(5) 远墙墙幕 + {id}_{treasure|shop|boss}.png(15) 房型布景 + palette.json
+├── assets/backgrounds/    # 局内手绘场景母版（1920×1080 JPG，20 张）：{kingdom|elf|dwarf|witch|demon}_{battle|treasure|shop|boss}.jpg（游戏内用 battle/boss 两张，其余作设定图保留）
 ├── assets/models/enemies/ # 怪物 3D 模型（暂定占位）：slime/bat/mage/brute/boss.glb + model_fit.json（尺寸标定）+ README.txt（来源与替换说明）
-├── assets/shaders/        # enemy_model.gdshader：怪物模型统一着色（底色 × 主题染色 × 状态色 + 自发光）
+├── assets/shaders/        # enemy_model.gdshader（怪物着色）+ toon_prop.gdshader（3D 建筑赛璐璐明暗）+ toon_outline.gdshader（墨线描边）
 ├── tools/                 # 开发自检脚本与美术工具
 │   ├── flow_test.gd       # 无头流程自检（局内流程 + 海克斯，137 项断言）
 │   ├── meta_test.gd       # 无头 E 部分自检（存档 / 主菜单 / 局外五层 / NPC / 商店 / 暂停，102 项断言）
 │   ├── economy_test.gd    # 无头 F 部分自检（金币来源与消费、首通只发一次、倍率、明细、入账、局外消费守恒，73 项断言）
-│   ├── art_test.gd        # 无头美术自检（assets/scenes3d 25 张素材存在/尺寸/房型映射/逐大层逐房型切换/布景高度/缺图回退，268 项断言）
+│   ├── art_test.gd        # 无头美术自检（20 张母版/房型映射/5 套配色/逐大层逐房型底图与 3D 建筑/高度比例/北门避让/缺图回退，315 项断言）
 │   ├── screenshot.gd      # 自动跑一段并截图到系统临时目录（17 张）
-│   ├── scene_gallery.gd   # 5 大层 × 4 房型逐个进房截图到系统临时目录 ember_scenes/（需开窗口，附 20/20 场景键核对）
+│   ├── scene_gallery.gd   # 5 大层 × 4 房型逐个进房截图到系统临时目录 ember_scenes/（需开窗口，附 20/20 底图 + 3D 建筑核对）
 │   ├── model_fit.gd       # 怪物模型尺寸标定：正交渲染 glb 扫描像素包围盒 → 写 model_fit.json（需开窗口）
 │   └── model_showcase.gd  # 五种怪物并排展示截图 → docs/screenshots/model_showcase.png（需开窗口）
 └── docs/screenshots/      # 本项目自带截图（含 scene_overview.jpg：5 大层 × 4 房型局内实机总览）
@@ -358,7 +361,7 @@
 
 ## 替换人物形象 / 美术
 
-所有贴图都在 `assets/sprites/`，**同名替换即可生效**。精灵都是「已裁掉透明边」的透明 PNG，引擎按图片高度算 `pixel_size`，脚底自动贴地（局内 3D 场景另在 `assets/scenes3d/`，见下方说明）：
+所有贴图都在 `assets/sprites/`，**同名替换即可生效**。精灵都是「已裁掉透明边」的透明 PNG，引擎按图片高度算 `pixel_size`，脚底自动贴地（局内场景底图在 `assets/backgrounds/`、3D 建筑在 `scripts/room_props.gd`，见下方说明）：
 
 | 文件 | 当前尺寸 | 世界高度(米) | 说明 |
 |---|---|---|---|
@@ -380,7 +383,7 @@
 注意：
 - 精灵高度在 `player.gd :: SPRITE_HEIGHT`、`enemy.gd :: setup()` 的 `sprite_height`、`main.gd :: ROCK_SPRITE_H / DOOR_SPRITE_H` 里调整；碰撞半径 `radius` 是单独的数值，可微调手感。
 - 替换贴图时建议把背景抠成透明并裁掉多余的透明边（否则角色会显得变小、浮空）。
-- **局内 3D 场景素材**在 `assets/scenes3d/`（由 `assets/backgrounds/` 20 张手绘母版拆出）：`floor_{id}.jpg`（俯视地贴，铺在 3D 地板）、`wall_{id}.png`（远墙墙幕）、`{id}_{treasure|shop|boss}.png`（房型中央布景）。**同名覆盖即可换图**（换完让 Godot 导入一次）；墙色表 `palette.json` 对应 `main.gd :: THEME_SCENE`，布景高度对应 `main.gd :: PIECE_HEIGHT`。
+- **局内场景美术**：2D 底图在 `assets/backgrounds/`（同名覆盖 `{id}_battle.jpg` / `{id}_boss.jpg` 即可换图，让 Godot 导入一次）；3D 建筑全部由 `scripts/room_props.gd` 用基础几何体程序化搭出，换颜色改顶部 `PALETTES`，改造型/位置改 `_build_battle / _build_treasure / _build_shop / _build_boss`，改描边粗细改 `_ensure_inited()` 里的 `outline_width`。
 
 ## 开发自检（改完代码可以跑一下）
 
@@ -404,8 +407,8 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 #    局内商店三件商品扣钱与生效 / 金币明细与死亡·通关入账 / 局外消费（金币不足→凑够→扣款）与总账守恒 / 存档往返
 & $exe --headless --path . -s res://tools/economy_test.gd
 
-# 3.5 无头美术自检（局内 3D 场景）：assets/scenes3d 25 张素材存在/尺寸 → 房型映射与布景键 →
-#    真 3D 地板/墙体始终可见、地贴/墙幕/布景按大层+房型切换、布景高度按主角校准且贴地 → 缺图回退 64×64 地砖+纯色墙
+# 3.5 无头美术自检（2D 场景 + 3D 建筑）：20 张母版存在/尺寸 → 房型→底图映射 → 5 套配色 →
+#    逐大层逐房型切换底图与 3D 建筑（pillars/chest/stall/gate）、宝箱/摊位/BOSS 门高度按主角校准、商店北门避让 → 缺图回退
 & $exe --headless --path . -s res://tools/art_test.gd
 
 # 4. 自动开窗口跑一段，把 17 张截图存到系统临时目录（ember_*.png，末尾 6 张为 E 部分：pause/title/hub/hub_dialog/hub_teleport/hub_layer2）
@@ -420,7 +423,7 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 & $exe --path . -s res://tools/model_showcase.gd
 ```
 
-目前四套无头自检全部通过：`flow_test.gd` 137 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 268 项，共 **580 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对通过（其截图拼成 `docs/screenshots/scene_overview.jpg`）。
+目前四套无头自检全部通过：`flow_test.gd` 137 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 315 项，共 **627 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对通过（其截图拼成 `docs/screenshots/scene_overview.jpg`）。
 
 ## 后续路线建议
 
@@ -428,5 +431,5 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 2. **手机端（Android）适配**：加虚拟摇杆映射到 `move_*` 动作；攻击改为自动瞄准最近敌人或按钮；在编辑器「项目 → 导出」添加 Android 预设（需要 Android SDK + 调试密钥）。
 3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新海克斯往 `hexes.gd :: POOL` 追加并在 `apply()` 写效果；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
 4. **局外成长 / 存档**：已由 E 部分实现（`save_data.gd` + `hub.gd`），可继续扩展：加新 NPC 往 `hub_data.gd :: NPCS` 加一条并在 `hub.gd :: _refresh_npc_dialog / _on_dialog_option` 支持新的 kind；新局外层要让 `hub_data.gd :: layer_theme / pedestal_weapon` 与 `world_data.gd :: THEMES` 一起加。
-5. **正式美术 / 音效**：怪物目前是暂定的 3D 占位模型（Quaternius CC0），后续替换成正式模型：同名覆盖 `assets/models/enemies/*.glb`（大 BOSS 计划用 AI 生成专属模型）→ 跑 `tools/model_fit.gd` 标定尺寸 → 跑 `tools/model_showcase.gd` 看效果；主角仍用 `assets/sprites/player.png`（`Sprite3D`）；**局内已接入 3D 手绘场景**（`assets/scenes3d/`，由 `assets/backgrounds/` 20 张手绘母版拆成地贴/墙幕/布景，同名覆盖即可换图；原全屏 2D 背景板方案已弃用）；局外营地场景还没换手绘场景（仍是 `hub.gd` 代码搭的 3D 舞台）；音效可放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
+5. **正式美术 / 音效**：怪物目前是暂定的 3D 占位模型（Quaternius CC0），后续替换成正式模型：同名覆盖 `assets/models/enemies/*.glb`（大 BOSS 计划用 AI 生成专属模型）→ 跑 `tools/model_fit.gd` 标定尺寸 → 跑 `tools/model_showcase.gd` 看效果；主角仍用 `assets/sprites/player.png`（`Sprite3D`）；**局内场景已是「2D 手绘底图 + 3D 建筑」**（底图在 `assets/backgrounds/`，3D 建筑在 `scripts/room_props.gd`；真 3D 地板贴图和全屏纯 2D 背景板两版方案都已弃用）；局外营地场景还没换手绘场景（仍是 `hub.gd` 代码搭的 3D 舞台）；音效可放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
 6. **微信小游戏**：Godot 不能直接导出微信小游戏，需要届时用 Cocos Creator 重做前端或只做 H5 版本。
