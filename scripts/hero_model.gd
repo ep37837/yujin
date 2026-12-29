@@ -128,6 +128,10 @@ func _build_body() -> void:
 			mi.set_surface_override_material(s, hero_sm)
 		if not mats.has(hero_sm):
 			mats.append(hero_sm)
+	# 普通主角：旧素体网格整组隐藏（只保留骨架/动作），外观完全由 HeroArt 新模型负责
+	if not armor_mode:
+		for mi in _mesh_list(inst):
+			mi.visible = false
 
 
 func _build_animations() -> void:
@@ -168,185 +172,12 @@ static func _load_anim_library() -> AnimationLibrary:
 # ================================================================ 主角配件
 
 func _build_hero_gear() -> void:
-	var hair := Color(0.93, 0.68, 0.24)
-	var hair_hi := Color(1.0, 0.80, 0.38)
-	var hair_dk := Color(0.68, 0.45, 0.14)
-	var crimson := Color(0.68, 0.12, 0.115)
-	var crimson_dk := Color(0.44, 0.07, 0.08)
-	var crimson_hi := Color(0.84, 0.19, 0.15)
-	var coat := Color(0.105, 0.125, 0.20)
-	var coat_hi := Color(0.185, 0.215, 0.33)
-	var coat_dk := Color(0.065, 0.078, 0.13)
-	var coat_trim := Color(0.62, 0.50, 0.30)
-	var leather := Color(0.25, 0.155, 0.095)
-	var leather_dk := Color(0.15, 0.09, 0.055)
-	var gold := Color(0.86, 0.68, 0.30)
+	# 主角不再用旧素体拼装：由 HeroArt 在骨骼静止空间里整套重新建模
+	# （素体只在 armor_mode=true 的黑甲 BOSS 形态可见；普通形态隐藏旧网格、保留骨架与动作）
+	var art := HeroArt.new()
+	set_meta("hero_art", art)
+	art.build(self)
 
-	# ----- 头部：分束短发 + 堆叠褶皱围巾 -----
-	var head := _bone_attach("Head", "HeadGear")
-	if head != null:
-		_build_hero_hair(head, hair, hair_hi, hair_dk)
-		# 琥珀色虹膜 + 深色瞳孔（叠在素体眼白上，让目光有焦点）
-		for sx in [-1.0, 1.0]:
-			var iris := _sphere(head, Vector3(sx * 0.045, 0.105, 0.1385), Vector3(0.0135, 0.0145, 0.007), Color(0.42, 0.25, 0.08))
-			iris.material_override = _make_mat(Color(0.42, 0.25, 0.08), {"ink": 0.28, "shade_floor": 0.85})
-			var pupil := _sphere(head, Vector3(sx * 0.045, 0.105, 0.1425), Vector3(0.0072, 0.0085, 0.0045), Color(0.035, 0.03, 0.03))
-			pupil.material_override = _make_mat(Color(0.035, 0.03, 0.03), {"ink": 0.18, "shade_floor": 0.9})
-		# 围到嘴边的破围巾：两道带褶皱的布卷叠着
-		var wrap := _add_mesh(head, _cloth_ring_mesh(0.152, 0.142, 0.048, 0.045, 5, 0.20, 0.6, 0.010, 30, 8), Vector3(0.0, 0.046, 0.014), crimson, {"ink": 0.78, "shade_floor": 0.62})
-		wrap.name = "ScarfWrap"
-		_add_mesh(head, _cloth_ring_mesh(0.162, 0.150, 0.034, 0.032, 4, 0.17, 2.2, 0.008, 30, 7), Vector3(0.0, 0.004, 0.008), crimson_dk, {"ink": 0.78, "shade_floor": 0.60})
-		# 脸侧布结与翻出的布褶
-		_sphere(head, Vector3(-0.155, 0.026, -0.012), Vector3(0.040, 0.044, 0.044), crimson_dk)
-		_add_lock(head, [Vector3(-0.145, 0.05, 0.02), Vector3(-0.175, 0.04, 0.045), Vector3(-0.165, 0.0, 0.07)], _taper(0.06, 3, 0.35), crimson_hi, Vector3(-0.6, 0.2, 0.7), {"thick": 0.5})
-		_add_lock(head, [Vector3(-0.145, 0.022, 0.04), Vector3(-0.165, -0.015, 0.075), Vector3(-0.135, -0.055, 0.085)], _taper(0.05, 3, 0.3), crimson, Vector3(-0.5, 0.2, 0.8), {"thick": 0.45})
-
-	# ----- 躯干：围巾 + 风衣翻领/肩章/斜挎带 + 长飘带 -----
-	var chest := _bone_attach("spine_03", "ScarfChest")
-	if chest != null:
-		_add_mesh(chest, _cloth_ring_mesh(0.180, 0.158, 0.056, 0.056, 4, 0.22, 1.1, 0.012, 30, 8), Vector3(0.0, 0.210, 0.0), crimson_dk, {"ink": 0.78, "shade_floor": 0.60})
-		_add_mesh(chest, _cloth_ring_mesh(0.190, 0.168, 0.032, 0.034, 6, 0.16, 0.3, 0.008, 30, 7), Vector3(0.0, 0.162, 0.0), crimson, {"ink": 0.76, "shade_floor": 0.62})
-		# 垂在胸前的围巾折角
-		_add_lock(chest, [Vector3(0.055, 0.212, 0.125), Vector3(0.082, 0.15, 0.166), Vector3(0.075, 0.07, 0.172), Vector3(0.048, 0.005, 0.158)], _taper(0.135, 4, 0.28), crimson, Vector3(0.1, 0.15, 1.0), {"thick": 0.30, "segs": 8})
-		# 侧边垂下的围巾短尾
-		_add_lock(chest, [Vector3(-0.162, 0.205, 0.07), Vector3(-0.19, 0.15, 0.10), Vector3(-0.188, 0.075, 0.118), Vector3(-0.172, 0.02, 0.105)], _taper(0.07, 4, 0.22), crimson_dk, Vector3(-0.4, 0.1, 0.9), {"thick": 0.32})
-		_add_lock(chest, [Vector3(-0.205, 0.195, 0.025), Vector3(-0.235, 0.15, 0.055), Vector3(-0.232, 0.095, 0.07)], _taper(0.055, 3, 0.22), crimson, Vector3(-0.6, 0.1, 0.7), {"thick": 0.35})
-		# 身后长飘带（动态）
-		_scarf_node = Node3D.new()
-		_scarf_node.name = "ScarfTail"
-		_scarf_node.position = Vector3(0.045, 0.205, -0.135)
-		chest.add_child(_scarf_node)
-		_scarf_mesh = ArrayMesh.new()
-		var smi := MeshInstance3D.new()
-		smi.name = "ScarfMesh"
-		smi.mesh = _scarf_mesh
-		smi.material_override = _make_mat(crimson, {"ink": 0.72, "shade_floor": 0.62})
-		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		_scarf_node.add_child(smi)
-		_rebuild_ribbon(_scarf_mesh, _scarf_segs, _scarf_len, _scarf_w0, _scarf_w1, _scarf_droop, 0.0)
-		# 风衣上身外壳（开襟罩在素体躯干外，肩到腰收束）
-		var torso_shell := _add_mesh(chest, _coat_mesh(0.312, -0.045, 0.198, 0.142, 0.208, 0.160, deg_to_rad(56.0), 22, 3), Vector3.ZERO, coat_hi, {"ink": 0.82, "shade_floor": 0.62})
-		torso_shell.name = "CoatTorso"
-		for sx in [-1.0, 1.0]:
-			var the: float = PI * 0.5 + sx * deg_to_rad(28.0)
-			var tpts: Array = []
-			for fi in 3:
-				var ft: float = float(fi) / 2.0
-				tpts.append(Vector3(cos(the) * lerpf(0.198, 0.208, ft), lerpf(0.312, -0.045, ft), sin(the) * lerpf(0.142, 0.160, ft)))
-			_add_lock(chest, tpts, _taper(0.03, 3, 0.9), coat_trim, Vector3(cos(the), 0.1, 1.0), {"thick": 0.6, "segs": 4})
-		# 风衣收腰段（从胸壳下缘接到腰带，前襟窄开 + 金边，盖住素体腰腹）
-		var waist := _add_mesh(chest, _coat_mesh(-0.03, -0.335, 0.210, 0.162, 0.190, 0.146, deg_to_rad(24.0), 22, 2), Vector3.ZERO, coat, {"ink": 0.82, "shade_floor": 0.62})
-		waist.name = "CoatWaist"
-		for sx in [-1.0, 1.0]:
-			var wth: float = PI * 0.5 + sx * deg_to_rad(12.0)
-			var wpts: Array = []
-			for fi in 2:
-				var fw: float = float(fi)
-				wpts.append(Vector3(cos(wth) * lerpf(0.210, 0.190, fw), lerpf(-0.03, -0.335, fw), sin(wth) * lerpf(0.162, 0.146, fw)))
-			_add_lock(chest, wpts, _taper(0.026, 2, 0.95), coat_trim, Vector3(cos(wth), 0.05, 1.0), {"thick": 0.6, "segs": 4})
-		# 风衣双排扣翻领 + 肩章
-		for sx in [-1.0, 1.0]:
-			_box(chest, Vector3(sx * 0.082, 0.085, 0.146), Vector3(0.105, 0.30, 0.034), coat_hi, Vector3(4.0, sx * -10.0, sx * 19.0))
-			_box(chest, Vector3(sx * 0.036, 0.082, 0.168), Vector3(0.018, 0.285, 0.026), coat_trim, Vector3(4.0, sx * -10.0, sx * 19.0))
-			_box(chest, Vector3(sx * 0.228, 0.202, 0.0), Vector3(0.13, 0.032, 0.168), coat_hi, Vector3(0.0, 0.0, sx * 17.0))
-			_box(chest, Vector3(sx * 0.284, 0.180, 0.0), Vector3(0.028, 0.034, 0.172), coat_trim, Vector3(0.0, 0.0, sx * 21.0))
-		for i in 3:
-			_sphere(chest, Vector3(0.088 + 0.008 * i, 0.165 - 0.085 * i, 0.178), Vector3(0.019, 0.019, 0.014), gold)
-		# 胸前斜挎皮带 + 铜扣
-		_box(chest, Vector3(-0.005, 0.045, 0.166), Vector3(0.052, 0.43, 0.028), leather_dk, Vector3(4.0, 0.0, 40.0))
-		_box(chest, Vector3(0.055, 0.10, 0.184), Vector3(0.068, 0.045, 0.03), gold, Vector3(4.0, 0.0, 40.0))
-
-	# ----- 下身：开襟长风衣下摆 + 滚边 + 腰带皮包 -----
-	var pelvis := _bone_attach("pelvis", "CoatTail")
-	if pelvis != null:
-		var skirt := _add_mesh(pelvis, _coat_mesh(0.035, -0.565, 0.205, 0.155, 0.352, 0.288, deg_to_rad(44.0), 38, 5), Vector3.ZERO, coat, {"ink": 0.82, "shade_floor": 0.62})
-		skirt.name = "CoatSkirt"
-		_add_mesh(pelvis, _coat_mesh(-0.508, -0.566, 0.343, 0.279, 0.358, 0.293, deg_to_rad(44.0), 38, 1), Vector3.ZERO, coat_trim, {"ink": 0.8, "shade_floor": 0.62})
-		# 前襟两道包边
-		for sx in [-1.0, 1.0]:
-			var edge_pts: Array = []
-			for fi in 4:
-				var ff: float = float(fi) / 3.0
-				var th: float = PI * 0.5 + sx * deg_to_rad(22.0)
-				var rx: float = lerpf(0.205, 0.352, pow(ff, 0.82))
-				var rz: float = lerpf(0.155, 0.288, pow(ff, 0.82))
-				edge_pts.append(Vector3(cos(th) * rx, lerpf(0.035, -0.565, ff) - 0.075 * ff * pow(maxf(-sin(th), 0.0), 1.6), sin(th) * rz))
-			_add_lock(pelvis, edge_pts, _taper(0.036, 4, 0.8), coat_trim, Vector3(cos(PI * 0.5 + sx * 0.38), 0.1, 1.0), {"thick": 0.6, "segs": 4})
-		# 后摆开衩暗缝
-		_box(pelvis, Vector3(0.0, -0.47, -0.292), Vector3(0.035, 0.22, 0.02), coat_dk, Vector3(10.0, 0.0, 0.0))
-		# 腰带 + 方扣 + 皮带尾 + 腰包
-		var belt := _torus(pelvis, Vector3(0.0, -0.055, 0.0), Vector3(1.0, 0.9, 0.80), leather_dk, 0.175, 0.228)
-		if belt != null:
-			belt.name = "Belt"
-		_box(pelvis, Vector3(0.0, -0.055, 0.186), Vector3(0.092, 0.078, 0.032), gold)
-		_box(pelvis, Vector3(0.0, -0.055, 0.205), Vector3(0.048, 0.04, 0.02), leather_dk)
-		_box(pelvis, Vector3(0.095, -0.085, 0.162), Vector3(0.095, 0.048, 0.026), leather_dk, Vector3(0.0, -18.0, -14.0))
-		_sphere(pelvis, Vector3(0.15, -0.105, 0.145), Vector3(0.016, 0.016, 0.012), gold)
-		var pouch := Node3D.new()
-		pouch.name = "Pouch"
-		pouch.position = Vector3(0.252, -0.155, 0.042)
-		pouch.rotation_degrees = Vector3(0.0, 28.0, -6.0)
-		pelvis.add_child(pouch)
-		_box(pouch, Vector3.ZERO, Vector3(0.115, 0.135, 0.072), leather)
-		_box(pouch, Vector3(0.0, 0.042, 0.008), Vector3(0.128, 0.062, 0.082), leather_dk)
-		_sphere(pouch, Vector3(0.0, 0.02, 0.046), Vector3(0.018, 0.018, 0.012), gold)
-		_box(pouch, Vector3(0.0, -0.075, 0.0), Vector3(0.125, 0.018, 0.08), leather_dk)
-		# 后摆分叉布片（轻微外翘）
-		_add_lock(pelvis, [Vector3(-0.11, -0.10, -0.165), Vector3(-0.15, -0.32, -0.24), Vector3(-0.185, -0.52, -0.275)], _taper(0.17, 3, 0.72), coat, Vector3(-0.5, 0.2, -1.0), {"thick": 0.22, "segs": 6})
-		_add_lock(pelvis, [Vector3(0.11, -0.10, -0.165), Vector3(0.15, -0.32, -0.24), Vector3(0.185, -0.52, -0.275)], _taper(0.17, 3, 0.72), coat, Vector3(0.5, 0.2, -1.0), {"thick": 0.22, "segs": 6})
-
-	# ----- 上臂袖筒 + 护腕（前臂）+ 靴口翻边（小腿）-----
-	for side in ["l", "r"]:
-		var ua := _bone_attach("upperarm_" + side, "Sleeve_" + side)
-		if ua != null:
-			var sl := CylinderMesh.new()
-			sl.top_radius = 0.060
-			sl.bottom_radius = 0.072
-			sl.height = 0.20
-			sl.radial_segments = 10
-			sl.rings = 1
-			_add_mesh(ua, sl, Vector3(0.0, 0.095, 0.0), coat_hi, {"ink": 0.82, "shade_floor": 0.62})
-			var cuff := TorusMesh.new()
-			cuff.inner_radius = 0.058
-			cuff.outer_radius = 0.076
-			cuff.rings = 12
-			cuff.ring_segments = 6
-			_add_mesh(ua, cuff, Vector3(0.0, 0.185, 0.0), coat_trim, {"ink": 0.8, "shade_floor": 0.62})
-		var fa := _bone_attach("lowerarm_" + side, "Bracer_" + side)
-		if fa != null:
-			var cm := CylinderMesh.new()
-			cm.top_radius = 0.050
-			cm.bottom_radius = 0.060
-			cm.height = 0.155
-			cm.radial_segments = 10
-			cm.rings = 1
-			var ci := _add_mesh(fa, cm, Vector3(0.0, 0.125, 0.0), coat_hi, {"ink": 0.8, "shade_floor": 0.62})
-			ci.name = "Vambrace"
-			var ring := TorusMesh.new()
-			ring.inner_radius = 0.047
-			ring.outer_radius = 0.064
-			ring.rings = 12
-			ring.ring_segments = 6
-			_add_mesh(fa, ring, Vector3(0.0, 0.195, 0.0), coat_trim, {"ink": 0.78, "shade_floor": 0.62})
-			_add_mesh(fa, ring, Vector3(0.0, 0.062, 0.0), leather_dk, {"ink": 0.78, "shade_floor": 0.62})
-		var sa := _bone_attach("calf_" + side, "BootCuff_" + side)
-		if sa != null:
-			var bc := CylinderMesh.new()
-			bc.top_radius = 0.078
-			bc.bottom_radius = 0.085
-			bc.height = 0.105
-			bc.radial_segments = 10
-			bc.rings = 1
-			_add_mesh(sa, bc, Vector3(0.0, 0.085, 0.0), leather_dk, {"ink": 0.8, "shade_floor": 0.6})
-			_box(sa, Vector3(0.0, 0.07, 0.082), Vector3(0.05, 0.035, 0.02), gold)
-
-	# ----- 祖传长剑（挂 hand_r）-----
-	var hand := _bone_attach("hand_r", "SwordHand")
-	if hand != null:
-		_build_sword(hand, false)
-
-
-## 主角金色短发：底层发帽 + 分束发片（后脑/两侧/头顶/斜扫碎刘海），告别圆球堆叠感
 func _build_hero_hair(head: Node3D, hair: Color, hi: Color, dk: Color) -> void:
 	var cap_col: Color = hair.darkened(0.14)
 	_sphere(head, Vector3(0.0, 0.222, -0.052), Vector3(0.175, 0.152, 0.176), cap_col)
@@ -665,13 +496,13 @@ func _build_boss_gear() -> void:
 # ================================================================ 剑
 
 func _build_sword(hand: BoneAttachment3D, great: bool) -> void:
-	var steel := Color(0.76, 0.81, 0.90)
-	var steel_hi := Color(0.56, 0.60, 0.72)
-	var steel_dk := Color(0.42, 0.46, 0.58)
+	var steel := Color(0.56, 0.62, 0.74)
+	var steel_hi := Color(0.72, 0.78, 0.88)
+	var steel_dk := Color(0.34, 0.38, 0.50)
 	var dark := Color(0.20, 0.22, 0.30)
-	var gold := Color(0.80, 0.62, 0.28)
-	var grip_col := Color(0.24, 0.15, 0.10)
-	var red := Color(1.0, 0.22, 0.14)
+	var gold := Color(0.62, 0.465, 0.205)
+	var grip_col := Color(0.21, 0.13, 0.085)
+	var red := Color(0.86, 0.14, 0.10)
 	var root := Node3D.new()
 	root.name = "GreatSword" if great else "Sword"
 	root.position = Vector3(0.0, 0.085, 0.0)
@@ -862,6 +693,10 @@ func _process(delta: float) -> void:
 			play_base(_base_anim, 0.15)
 	if _scarf_mesh != null:
 		_rebuild_ribbon(_scarf_mesh, _scarf_segs, _scarf_len, _scarf_w0, _scarf_w1, _scarf_droop, _time)
+	if has_meta("scarf_tail2_mesh"):
+		var art = get_meta("hero_art", null)
+		if art != null:
+			art._rebuild_secondary_tail(get_meta("scarf_tail2_mesh") as ArrayMesh, _time)
 	if _cape_mesh != null:
 		# 披风摆动慢一点
 		_rebuild_cape(_time * 0.62)
