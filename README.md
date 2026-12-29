@@ -1,15 +1,18 @@
 # 余烬
 
 一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），角色与怪物用朝向相机的 `Sprite3D` 精灵，移动与战斗判定都在 XZ 水平面上进行。
-一局流程：开局五选一武器 → 每个「小层」是一张以撒式网格房间地图（5~8 间房，右上角小地图）→ 清空战斗房开门、逛商店/宝箱房 → 打到最深处 BOSS 房 → 三选一**海克斯**（蓝/紫/金三档，每格可刷新一次）→ 下一小层；每 3 个小层进入下一个大层，5 个大层依次为王国、精灵之森、矮人国、女巫谷、魔王城，打完魔王城大 BOSS 即通关。
+一局流程：**主菜单 → 局外营地**（5 层营地，和 5 个大层一一对应；可和 NPC 互动成长、在商店买武器、用传送石碑在已打通的层间传送、走进「远征之门」出征）→ 开局五选一武器 → 每个「小层」是一张以撒式网格房间地图（5~8 间房，右上角小地图）→ 清空战斗房开门、逛商店/宝箱房 → 打到最深处 BOSS 房 → 三选一**海克斯**（蓝/紫/金三档，每格可刷新一次）→ 下一小层；每 3 个小层进入下一个大层，5 个大层依次为王国、精灵之森、矮人国、女巫谷、魔王城，打完魔王城大 BOSS 即通关。每局结束（死亡 / 通关 / 暂停中返回营地）本局剩余金币会存入营地，进度的读写见下方「存档与局外营地（E 部分）」。
+
+![主菜单](docs/screenshots/title.png)
 
 ![战斗画面](docs/screenshots/battle.png)
 
 ## 怎么运行
 
-- **直接玩**：双击项目根目录的 `启动游戏.bat`（会调用 `D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64.exe`）。
+- **直接玩**：双击项目根目录的 `启动游戏.bat`（会调用 `D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64.exe`），进入主菜单后点「进入营地」。
 - **用编辑器打开**：运行 Godot 编辑器 → 导入 → 选择本目录的 `project.godot` → 按 `F5` 运行。
 - Godot 便携版位置：`D:\tools\Godot_v4.8-stable\`（官网 4.8 稳定版，无需安装）。
+- 存档文件：Windows 下在 `%APPDATA%\Godot\app_userdata\余烬\save.json`（`user://save.json`），主菜单的「重置存档」可清空（需点两次确认）。
 
 ## 操作方式
 
@@ -25,8 +28,10 @@
 | 拾取 / 购买 | 走近宝箱结晶 / 商店商品 | 宝箱结晶自动拾取；商店金币够就自动购买 |
 | 选择武器 / 海克斯 | 鼠标点击卡片（或「选择这张牌」按钮），或按 `1 ~ 5` / `1 ~ 3` | 海克斯面板上点「刷新（剩 1 次）」把这一格换一次 |
 | 死亡 / 通关后重新开始 | 点击按钮，或按 `R` | 回到开局五选一武器 |
-
-已预留输入映射（后续系统接入）：交互 `E`、暂停 `Esc`。
+| 结算面板返回营地 | 点击「返回营地」 | 结算面板上（死亡 / 通关都可）回到局外营地 |
+| 暂停 | 局内 `Esc` | 打开暂停面板（继续游戏 / 返回营地）；暂停中再按 `Esc` 继续 |
+| 局外移动 / 交互 / 返回主菜单 | `W A S D` / `E` / `Esc` | 靠近 NPC、传送石碑、武器祭坛、远征之门时按 `E`；`Esc` 先关对话框，再按回主菜单 |
+| 主菜单 | 回车 / 空格，或点击按钮 | 「进入营地」/「重置存档」/「退出游戏」 |
 
 ## 已实现的肉鸽要素
 
@@ -71,6 +76,53 @@
 |---|---|
 | ![海克斯](docs/screenshots/reward.png) | ![通关](docs/screenshots/victory.png) |
 
+### 存档、主菜单与局外营地（E 部分）
+
+**存档**（`scripts/save_data.gd`，`user://save.json`，JSON 文本）
+
+| 字段 | 含义 |
+|---|---|
+| `gold` | 营地金币：每局结束（死亡 / 通关 / 暂停里点「返回营地」）把本局剩余金币存入，在局外商店与 NPC 成长消费 |
+| `cleared_layers` | 已击败的大层大 BOSS 数（0~5）；**局外已解锁层数 = min(1 + cleared_layers, 5)** |
+| `weapons` | 已解锁武器（与 `weapons.gd` 的 `Weapons.unlocked` 同步，祖传宝剑始终有） |
+| `npc_levels` | 每名 NPC 的成长等级 `{npc_id: lv}` |
+| `best_floor / runs / wins / total_kills / total_gold` | 生涯统计（主菜单显示金币、已打通大层、通关次数、武器） |
+
+- 写盘时机：每次金币 / 武器 / NPC 等级 / 大层进度变化都会立刻 `save_game()`（先写内存再整文件覆盖）。
+- 测试脚本（`flow_test.gd` / `meta_test.gd` / `screenshot.gd`）都会把 `SaveData.path` 指到自己的临时文件，**不会读写真实存档**。
+
+**主菜单**（`scenes/title.tscn`，`scripts/title.gd`，现在是启动场景）：标题「余烬」+ 生涯统计 + 「进入营地」「重置存档」（两次点击确认）「退出游戏」。
+
+**暂停菜单**（`hud.gd` 的 `_pause_layer`）：局内按 `Esc` 暂停整棵场景树（HUD 的 `process_mode = ALWAYS` 保持响应），可「继续游戏（Esc）」或「返回营地」（结束本局并把剩余金币存入营地）。死亡 / 通关结算面板也新增了「返回营地」按钮，并显示「本局金币已存入营地（营地金币 N）」。
+
+**局外营地**（`scenes/hub.tscn`，`scripts/hub.gd` + `scripts/hub_data.gd` + `scripts/hub_hud.gd`）：沿用局内的 2.5D 斜俯视舞台（同一套相机/灯光/墙体，地面色随层主题变化）。局外层数与局内大层一一对应，**局内有多少大层，局外就有多少层**：
+
+| 局外层 | 名称 | NPC（成长线） | 武器祭坛 | 解锁条件 |
+|---|---|---|---|---|
+| 第 1 层 | 王国 | 铁匠 · 霍恩「淬火」：最大生命 +10 / 级（20/35/50/65/80 金）；商人 · 巴扎：**双刀 80 金** | —— | 初始 |
+| 第 2 层 | 精灵之森 | 游侠 · 艾琳「箭术心得」：所有伤害 +4% / 级（30/45/60/75/90 金） | **精灵长弓** | 击败第 1 大层大 BOSS |
+| 第 3 层 | 矮人国 | 工匠 · 杜林「精钢护甲」：受到伤害 -3% / 级（30/45/60/75/90 金） | **矮人重锤** | 击败第 2 大层大 BOSS |
+| 第 4 层 | 女巫谷 | 女巫 · 莫甘娜「灵泉祝福」：蓝条上限 +5、蓝条回复 +0.4/秒 / 级（25/40/55/70/85 金） | **女巫法杖** | 击败第 3 大层大 BOSS |
+| 第 5 层 | 魔王城 | 守火人 · 灰烬「余烬共鸣」：能量获取 +6% / 级（40/60/80/100/120 金） | —— | 击败第 4 大层大 BOSS |
+
+- 每层都有两个固定设施：**远征之门**（交互 →「出发！（进入地牢）」，切到 `main.tscn` 开局五选一）、**传送石碑**（只列出已打通的层；当前层置灰，其余可直接传送，实现「已打通的层之间互相传送」）。
+- NPC 每条成长线最多 5 级，价格逐级递增；金币不足会提示还差多少；升级 / 购买 / 领取都会立即写盘并刷新顶部金币、武器列表与对话框。武器祭坛领过的武器会标注「（已领取）」，同一把不会重复领取。
+- 局外加成在 `main.gd :: start_run()` 里 `equip_weapon()` 之后由 `SaveData.apply_meta_bonuses(player)` 写入：铁匠改 `max_hp` 并回满；游侠乘 `damage`；工匠设 `damage_taken_mult`（`player.take_damage` 里乘上）；女巫改 `max_mp / mp_regen`；守火人乘 `energy_gain_mult`。
+- 击败大层最后一小层（第 3/6/9/12/15 层）的大 BOSS 并选完海克斯时，`main._on_reward_chosen()` 调 `SaveData.record_big_boss_clear(layer)`（只增不减），下一局回营地就能看到新层已解锁。
+- 已知取舍：NPC 形象目前复用现有怪物/主角精灵并染色放大（铁匠=蛮兽、商人=史莱姆、游侠=主角、工匠=蛮兽、女巫=法师、守火人=BOSS 原型），以后有名画再替换。
+
+| 局外第 1 层「王国」 | 与 NPC 对话（铁匠 · 霍恩） |
+|---|---|
+| ![营地](docs/screenshots/hub.png) | ![NPC 对话](docs/screenshots/hub_dialog.png) |
+
+| 传送石碑（五层全通） | 局外第 2 层「精灵之森」（游侠 + 长弓祭坛） |
+|---|---|
+| ![传送](docs/screenshots/hub_teleport.png) | ![第 2 层](docs/screenshots/hub_layer2.png) |
+
+| 暂停菜单 |
+|---|
+| ![暂停](docs/screenshots/pause.png) |
+
 ### 海克斯（D 部分）
 
 每层通关（击败 BOSS）后弹出**海克斯三选一**面板，三张牌横排展示，按稀有度从低到高分三档，**蓝 → 紫 → 金 稀有度和强度递增**：
@@ -111,16 +163,16 @@
 ### 战斗系统（B 部分）
 
 - **三条属性条**（左上角 HUD）：生命（红）、蓝条 60 点（每秒回 4 点，普攻命中回少量）、能量 0~100（普攻 / 特攻命中积攒，格挡 +15）。
-- **开局五选一武器**：五把武器在数据表里，当前只解锁「祖传宝剑」，其余 4 把显示为灰色【未解锁】（后续由局外商店 / 对应层数解锁）。
+- **开局五选一武器**：五把武器在数据表里，开局只有「祖传宝剑」解锁，其余 4 把显示为灰色【未解锁】；解锁途径见「存档与局外营地（E 部分）」——双刀在局外第 1 层商店花 80 金币买，长弓 / 重锤 / 法杖分别在局外第 2 / 3 / 4 层武器祭坛领取，解锁后写进存档。
 - **五把武器**（数值见 `scripts/weapons.gd`）：
 
-| 武器 | 定位 | 普攻 | 特攻（蓝耗） | 大招 | 获得方式（计划） |
+| 武器 | 定位 | 普攻 | 特攻（蓝耗） | 大招 | 获得方式 |
 |---|---|---|---|---|---|
 | 祖传宝剑 | 近战·均衡 | 三段连击，第三段伤害 ×1.4 | 剑气斩（20）：穿透 3 个敌人的远程剑气 | 剑阵：身周大范围斩击 | 开局自带 |
-| 双刀 | 近战·高攻速 | 攻速极快、单次伤害低 | 突进斩（18）：向前突进 3 米并斩击 | 旋风连斩：连续三次范围斩 | 局外商店金币购买 |
-| 精灵长弓 | 远程·射击 | 远程箭矢 | 蓄力穿透箭（18）：穿透 6 个敌人 | 箭雨：瞄准位置大范围落下 | 精灵之森 |
-| 矮人重锤 | 近战·高伤害 | 伤害高、出手慢、范围大 | 砸地冲击（25）：前方圆形震击 | 大地震击：超大范围重击 | 矮人国 |
-| 女巫法杖 | 远程·魔法 | 魔法弹 | 追踪弹（20）：三枚自动追踪的魔法弹 | 魔法爆发：身周大范围魔法伤害 | 女巫谷 |
+| 双刀 | 近战·高攻速 | 攻速极快、单次伤害低 | 突进斩（18）：向前突进 3 米并斩击 | 旋风连斩：连续三次范围斩 | 局外第 1 层商店 80 金币购买 |
+| 精灵长弓 | 远程·射击 | 远程箭矢 | 蓄力穿透箭（18）：穿透 6 个敌人 | 箭雨：瞄准位置大范围落下 | 局外第 2 层武器祭坛领取 |
+| 矮人重锤 | 近战·高伤害 | 伤害高、出手慢、范围大 | 砸地冲击（25）：前方圆形震击 | 大地震击：超大范围重击 | 局外第 3 层武器祭坛领取 |
+| 女巫法杖 | 远程·魔法 | 魔法弹 | 追踪弹（20）：三枚自动追踪的魔法弹 | 魔法爆发：身周大范围魔法伤害 | 局外第 4 层武器祭坛领取 |
 
 - **防御与防反**：按住防御键进入防御姿态（移速 ×0.45），蓝光攻击被挡下后 1.4 秒内进入「防反」状态，下一次攻击伤害 ×1.8（普攻 / 特攻 / 大招都吃倍率；海克斯「铁壁」「不动如山」可继续提高倍率与时长）；红光攻击防御无效，只能闪避。
 - **敌人「蓄力 → 红/蓝闪光 → 出招」状态机**：`CHASE → WINDUP → STRIKE → RECOVER`。蓄力时敌人身上会脉冲闪红/蓝光、脚下出现提示圈（跃击会标出落点圈）；蓝光可防御、红光只能闪避。每种敌人都有红、蓝各一招并交替出手：
@@ -140,7 +192,7 @@
 
 - **2.5D 场景（路线 A）**：`Node3D` 主场景、`PlaneMesh` 地板（地砖贴图平铺）、四周 3D 墙体、方向光 + 环境光、`Camera3D` 斜俯视（y=16.5、z=10.3，俯角 58°，FOV 46）。
 - **三选一海克斯**：已替换掉旧版的 8 种简单强化，见上文「海克斯（D 部分）」。
-- **死亡结算**：显示到达层数、击杀数与金币，重开后回到武器选择、属性全部重置（单局制，局外成长在后续改造里做）。
+- **死亡结算**：显示到达层数、击杀数与金币，并把本局金币存入营地；可重开（回到武器选择、局内属性重置，局外成长保留）或「返回营地」。
 
 ## 目录结构
 
@@ -150,7 +202,9 @@
 ├── icon.svg               # 项目图标
 ├── 启动游戏.bat            # 双击直接运行
 ├── scenes/                # 场景（可在编辑器里直接打开查看）
-│   ├── main.tscn          # 主场景(Node3D)：WorldEnvironment/Sun/Camera/Floor/Walls/Obstacles/Actors/FX/HUD
+│   ├── title.tscn         # 启动场景：主菜单(Control)，内容全由 title.gd 代码创建
+│   ├── hub.tscn           # 局外营地(Node3D)：内容全由 hub.gd 代码创建
+│   ├── main.tscn          # 局内主场景(Node3D)：WorldEnvironment/Sun/Camera/Floor/Walls/Obstacles/Actors/FX/HUD
 │   ├── player.tscn        # 玩家：CharacterBody3D + Sprite(Sprite3D) + Collision + Shadow
 │   ├── enemy.tscn         # 敌人模板（种类与数值由 setup() 决定）
 │   ├── slash.tscn         # 玩家近战挥砍判定（Area3D，球形范围）
@@ -170,12 +224,18 @@
 │   ├── aoe_burst.gd       # 圆形范围延迟结算
 │   ├── projectile.gd      # 敌人弹幕飞行与命中（带红/蓝颜色）
 │   ├── fx.gd              # 通用特效/反馈：伤害飘字、贴地圆环、挥砍弧光、屏震、共用中文字体
-│   ├── hud.gd             # 界面：血/蓝/能量三条、武器信息、层数标题、金币、房间提示、小地图、武器选择/海克斯三选一/结算面板
-│   └── hexes.gd           # 海克斯池（蓝/紫/金三档 21 个）+ 按层数权重抽取 + 刷新规则 + 生效逻辑
+│   ├── hud.gd             # 界面：血/蓝/能量三条、武器信息、层数标题、金币、房间提示、小地图、武器选择/海克斯三选一/结算/暂停面板
+│   ├── hexes.gd           # 海克斯池（蓝/紫/金三档 21 个）+ 按层数权重抽取 + 刷新规则 + 生效逻辑
+│   ├── save_data.gd       # 存档（static）：金币/通关大层/武器/NPC 等级/生涯统计的读写 + 局外加成写入玩家属性
+│   ├── hub_data.gd        # 局外配置表：5 层初始位置、6 名 NPC 的位置/造型/成长线/价格、各层武器祭坛
+│   ├── hub_hud.gd         # 局外界面：顶部层名/金币/已打通层数/武器、底部交互提示、底部对话框
+│   ├── hub.gd             # 局外场景：搭建舞台、按层生成交互点、WASD 移动与 E 就近交互、传送/祭坛/NPC/商店对话逻辑
+│   └── title.gd           # 主菜单：标题、生涯统计、进入营地 / 重置存档（二次确认）/ 退出
 ├── assets/sprites/        # 精灵贴图（透明 PNG）
 ├── tools/                 # 开发自检脚本
-│   ├── flow_test.gd       # 无头流程自检（137 项断言）
-│   └── screenshot.gd      # 自动跑一段并截图到系统临时目录
+│   ├── flow_test.gd       # 无头流程自检（局内流程 + 海克斯，137 项断言）
+│   ├── meta_test.gd       # 无头 E 部分自检（存档 / 主菜单 / 局外五层 / NPC / 商店 / 暂停，102 项断言）
+│   └── screenshot.gd      # 自动跑一段并截图到系统临时目录（17 张）
 └── docs/screenshots/      # 本项目自带截图
 ```
 
@@ -201,17 +261,26 @@
 | `scripts/fx.gd` | 静态工具：`popup()` 飘字、`ring_burst()` 地面圆环、`slash_fx()` 斩光、`shake()` 屏震、`label_font()` 中文字体 | 字号、显示时长 |
 | `scripts/hud.gd` | 全部 UI 用代码创建；`update_hp / update_mp / update_energy / set_weapon / set_stage / set_coins / set_prompt / set_map / show_weapon_select / show_reward / refresh_reward_card / show_game_over / show_victory`；信号 `weapon_chosen / reward_chosen / reward_refresh_requested / restart_requested` | `_build_status_bar()` 里的坐标与字号、`_make_hex_card_style()` 档位配色 |
 | `scripts/hexes.gd` | 海克斯池 `POOL`（蓝/紫/金各 7 个）；`weights_for(floor)` 按层数给三档权重；`roll(floor, 3)` 三选一；`refresh(floor, current, exclude)` 刷新（不降档、不重复）；`apply(player, id)` 生效 | 往 `POOL` 加一条海克斯 + 在 `apply()` 加一个 `match` 分支；调权重改 `weights_for()` |
+| `scripts/save_data.gd` | 静态类。`path`（默认 `user://save.json`，测试改它隔离）、`ensure_loaded / load_game / save_game / delete_save`、`add_gold / spend_gold / unlock_weapon / npc_level / set_npc_level / hub_unlocked / record_big_boss_clear / finish_run / apply_meta_bonuses` | 加存档字段就往 `save_game()` 与 `load_game()` 各加一行 |
+| `scripts/hub_data.gd` | `MAX_LAYER=5`；`PORTAL_POS / STONE_POS / PEDESTAL_POS / AVATAR_START`；`NPCS` 表（id/layer/name/kind/sprite/tint/pos/greet/title/desc/max_level/costs 或 weapon/price）；`npcs_in_layer / pedestal_weapon / weapon_name / next_cost` | 改 NPC 价格/效果描述改 `NPCS`；加 NPC 就往 `NPCS` 追加一条并放进对应 `layer` |
+| `scripts/hub.gd` | 舞台 `_setup_stage()`、`_build_layer()` 按层重建交互点（portal/stone/npc/pedestal）、`_process()` WASD 移动 + `_update_focus()` 找最近交互点、`_try_interact()` → `_refresh_dialog()/_refresh_npc_dialog()` 生成对话、`_on_dialog_option(key)` 处理 `close/go/upgrade/buy/claim/tp:N` | `AVATAR_SPEED / INTERACT_DIST`、NPC 对话文案、`_on_dialog_option()` 里的购买/升级分支 |
+| `scripts/hub_hud.gd` | 局外 UI：`set_header / set_prompt / show_dialog(title, text, options) / hide_dialog / is_dialog_open`；信号 `option_chosen(key)` | 顶部/底部坐标、对话框样式 `_build_dialog()` |
+| `scripts/title.gd` | 主菜单：统计 `_refresh_stats()`、`_on_start()` → `hub.tscn`、`_on_reset()`（二次确认）→ `SaveData.delete_save()`、回车进入 | 标题文案、按钮 |
+| `scripts/main.gd`（E 新增部分） | `_ready()` 里 `SaveData.ensure_loaded()` 并连接 `back_to_hub_requested / pause_resume_requested / pause_hub_requested`；`start_run()` 里 `SaveData.apply_meta_bonuses(player)`；`_on_reward_chosen()` 里大 BOSS 层 `record_big_boss_clear()`、通关 / 死亡时 `_bank_run_coins()` 存金币；`_toggle_pause() / _resume_from_pause() / _pause_back_to_hub() / _back_to_hub()`；`_unhandled_input` 里 `pause` 键 | 结算金币写入、暂停行为 |
 
 ### 流程（想读懂代码按这个顺序）
 
-1. `main.gd :: _ready()` → `_setup_stage()`（相机/灯光）→ `_build_walls()` → 创建 `Room` 节点 → `_show_weapon_select()`（HUD 弹出五把武器）。
-2. 点击或按 `1~5` → `_on_weapon_chosen(id)` → `start_run(id)`：创建玩家 → `equip_weapon(id)` → `_build_floor()`。
+0. 启动 → `title.tscn`（`title.gd`）：`SaveData.ensure_loaded()` → 显示生涯统计 → 「进入营地」`change_scene_to_file("res://scenes/hub.tscn")`。
+0.5. 营地 → `hub.gd :: _ready()`：`SaveData.ensure_loaded()` → 搭舞台 → `_set_layer(1)` → `_build_layer()` 生成 远征之门 / 传送石碑 / 本层 NPC / 武器祭坛（`_interactables` 数组）→ 每帧 `_process()` 移动角色并 `_update_focus()` 显示「按 E · …」→ 按 `E` → `_try_interact()` → `_refresh_dialog()` 弹对话 → 点选项 → `_on_dialog_option(key)`（`go` → `main.tscn`；`upgrade/buy/claim` 调 `SaveData`；`tp:N` → `_set_layer(N)`）。`Esc` 先关对话，否则回 `title.tscn`。
+1. 局内：`main.gd :: _ready()` → `SaveData.ensure_loaded()` → `_setup_stage()`（相机/灯光）→ `_build_walls()` → 创建 `Room` 节点 → `_show_weapon_select()`（HUD 弹出五把武器，未解锁的置灰）。
+2. 点击或按 `1~5` → `_on_weapon_chosen(id)` → `start_run(id)`：创建玩家 → `equip_weapon(id)` → `SaveData.apply_meta_bonuses(player)` → `_build_floor()`。
 3. `_build_floor()`：`WorldData.theme_of(floor_num)` 取主题 → `Dungeon.generate(5~8)` 生成房间地图 → `_enter_room(start_cell, "")`。
 4. `_enter_room(cell, from_dir)`：清场 → 摆玩家位置 → `_build_doors()`（按 `dungeon.neighbors()` 摆门）→ 按 `room["type"]` 放内容（战斗/宝箱/商店/BOSS）→ `_update_doors()` → `hud.set_map()`。
 5. 每物理帧 `_physics_process()`：若当前房间已清空，检查玩家是否走到某扇门附近（`DOOR_TRIGGER_DIST`）→ `_enter_room(next_cell, dir)`；同时检查宝箱结晶（拾取）与商店商品（购买）。
 6. 战斗命中走 B 部分的信号链（`player` → `main` → `slash/player_projectile/aoe_burst` → `enemy.take_damage` → `on_enemy_hit` 飘字/屏震）。
-7. 敌人死亡 `_on_enemy_died()`：掉金币（×`player.coin_mult`）→ `_enemies_alive == 0` → `_on_room_cleared()`：标记 `cleared`、`_update_doors()` 开门、刷新小地图；若是 BOSS 房 → `_open_reward()`：`Hexes.roll(floor, 3)` 抽 3 张 → `hud.show_reward()` → 点某张卡的「刷新」走 `_on_reward_refresh(i)`（每格限 1 次，`Hexes.refresh` 重抽并 `hud.refresh_reward_card`）→ 选择走 `_on_reward_chosen(i)` → `Hexes.apply(player, id)` → `floor_num += 1` → `_build_floor()`（超过总层数则 `show_victory` 通关结算）。
-8. 玩家死亡 → `GAME_OVER` → 结算面板 → `_show_weapon_select()` 重新选武器。
+7. 敌人死亡 `_on_enemy_died()`：掉金币（×`player.coin_mult`）→ `_enemies_alive == 0` → `_on_room_cleared()`：标记 `cleared`、`_update_doors()` 开门、刷新小地图；若是 BOSS 房 → `_open_reward()`：`Hexes.roll(floor, 3)` 抽 3 张 → `hud.show_reward()` → 点某张卡的「刷新」走 `_on_reward_refresh(i)`（每格限 1 次，`Hexes.refresh` 重抽并 `hud.refresh_reward_card`）→ 选择走 `_on_reward_chosen(i)` → `Hexes.apply(player, id)` → 若是大 BOSS 层 `SaveData.record_big_boss_clear(layer)` → `floor_num += 1` → `_build_floor()`（超过总层数则 `_bank_run_coins(true)` 存金币并 `show_victory(..., SaveData.gold)` 通关结算）。
+8. 玩家死亡 → `GAME_OVER` → `_bank_run_coins(false)` 把本局金币存入营地 → 结算面板（「重新开始（R）」或「返回营地」）。
+9. 局内按 `Esc` → `_toggle_pause()`（`get_tree().paused = true` + `hud.show_pause()`）→「继续游戏」`_resume_from_pause()` / 「返回营地」`_pause_back_to_hub()`（取消暂停 → `_bank_run_coins(false)` → `hub.tscn`）；在武器选择界面按 `Esc` 直接回营地（不结算）。
 
 ## 替换人物形象 / 美术
 
@@ -251,17 +320,22 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 #    主题敌人池 → 死亡结算 → 第 15 层最终大BOSS → 通关结算 → 海克斯效果逐项生效 + 不死鸟之羽复活
 & $exe --headless --path . -s res://tools/flow_test.gd
 
-# 2. 自动开窗口跑一段，把 11 张截图存到系统临时目录（ember_*.png，含 1 张蓝/紫/金三档样式展示）
+# 2. 无头 E 部分自检：存档内核 / 主菜单与重置存档 / 局外 5 层 / 铁匠成长（金币不足→升级）/ 商人买双刀 /
+#    传送石碑（未解锁不可去、已打通互相传送）/ 各层 NPC 与武器祭坛领取长弓·重锤·法杖 / 远征之门进局内 /
+#    局外加成生效 / 大 BOSS 解锁下一层 / 死亡存金币（不重复结算）/ 暂停与返回营地 / 局外加成逐项 / 存档往返 / 主菜单统计
+& $exe --headless --path . -s res://tools/meta_test.gd
+
+# 3. 自动开窗口跑一段，把 17 张截图存到系统临时目录（ember_*.png，末尾 6 张为 E 部分：pause/title/hub/hub_dialog/hub_teleport/hub_layer2）
 & $exe --path . -s res://tools/screenshot.gd
 ```
 
-目前 `flow_test.gd` 的 137 项断言全部通过（连续跑多次均通过）。
+目前 `flow_test.gd` 的 137 项、`meta_test.gd` 的 102 项断言全部通过（各连续跑多次均通过）。
 
 ## 后续路线建议
 
-1. **30 项改造清单**：A 2.5D 底层、B 战斗系统、C 关卡结构、D 海克斯（蓝/紫/金三档池 + 三选一刷新面板）已完成，后续为 E 存档与局外（读取 25~30 项：存档、主菜单/暂停菜单、局外 5 层场景与 NPC 传送、NPC 互动成长、局外商店与武器获取）。
+1. **30 项改造清单**：A 2.5D 底层、B 战斗系统、C 关卡结构、D 海克斯（蓝/紫/金三档池 + 三选一刷新面板）、E 存档与局外（存档、主菜单/暂停菜单、局外 5 层场景与 NPC 传送、NPC 互动成长、局外商店与武器获取）已完成，只剩 **F：金币经济串联与回归自检**（把局内金币来源/商店价格/局外价格/通关奖励统一调一遍数值，跑整套自检回归）。
 2. **手机端（Android）适配**：加虚拟摇杆映射到 `move_*` 动作；攻击改为自动瞄准最近敌人或按钮；在编辑器「项目 → 导出」添加 Android 预设（需要 Android SDK + 调试密钥）。
 3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新海克斯往 `hexes.gd :: POOL` 追加并在 `apply()` 写效果；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
-4. **局外成长 / 存档**：用 `ConfigFile` 或 JSON 存到 `user://`，死亡结算时写入解锁（例如 `Weapons.unlock("dual")`）。
+4. **局外成长 / 存档**：已由 E 部分实现（`save_data.gd` + `hub.gd`），可继续扩展：加新 NPC 往 `hub_data.gd :: NPCS` 加一条并在 `hub.gd :: _refresh_npc_dialog / _on_dialog_option` 支持新的 kind；新局外层要让 `hub_data.gd :: layer_theme / pedestal_weapon` 与 `world_data.gd :: THEMES` 一起加。
 5. **换正式美术 / 音效**：替换 `assets/sprites/`，音效放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
 6. **微信小游戏**：Godot 不能直接导出微信小游戏，需要届时用 Cocos Creator 重做前端或只做 H5 版本。

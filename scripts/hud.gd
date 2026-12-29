@@ -6,6 +6,9 @@ signal reward_chosen(index: int)
 signal reward_refresh_requested(index: int)
 signal restart_requested
 signal weapon_chosen(id: String)
+signal back_to_hub_requested      # 结算面板「返回营地」
+signal pause_resume_requested     # 暂停面板「继续游戏」
+signal pause_hub_requested        # 暂停面板「返回营地」
 
 const MinimapScript := preload("res://scripts/minimap.gd")
 const HexesScript := preload("res://scripts/hexes.gd")
@@ -39,12 +42,17 @@ var _over_layer: ColorRect
 var _over_title: Label
 var _over_stats: Label
 
+var _pause_layer: ColorRect
+var _pause_box: VBoxContainer
+
 var _dash_ready: bool = true
 var _guard_text: String = ""
 
 
 func _ready() -> void:
 	layer = 10
+	# 暂停时整棵场景树会停下，HUD 必须继续响应（暂停面板按钮、Esc 继续）
+	process_mode = Node.PROCESS_MODE_ALWAYS
 
 	# 中文字体：优先用系统自带字体，避免中文显示成方块
 	var font := SystemFont.new()
@@ -67,6 +75,7 @@ func _ready() -> void:
 	_build_weapon_select_panel()
 	_build_reward_panel()
 	_build_gameover_panel()
+	_build_pause_panel()
 
 
 # ---------------------------------------------------------------- 构建界面
@@ -314,6 +323,11 @@ func _build_gameover_panel() -> void:
 	_over_stats.add_theme_font_size_override("font_size", 24)
 	vbox.add_child(_over_stats)
 
+	var btns := HBoxContainer.new()
+	btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	btns.add_theme_constant_override("separation", 18)
+	vbox.add_child(btns)
+
 	var btn := Button.new()
 	btn.text = "重新开始（R）"
 	btn.custom_minimum_size = Vector2(300, 58)
@@ -321,9 +335,78 @@ func _build_gameover_panel() -> void:
 	btn.add_theme_font_size_override("font_size", 24)
 	_style_button(btn)
 	btn.pressed.connect(func() -> void: restart_requested.emit())
-	vbox.add_child(btn)
+	btns.add_child(btn)
+
+	var hub_btn := Button.new()
+	hub_btn.text = "返回营地"
+	hub_btn.custom_minimum_size = Vector2(300, 58)
+	hub_btn.focus_mode = Control.FOCUS_NONE
+	hub_btn.add_theme_font_size_override("font_size", 24)
+	_style_button(hub_btn, Color(1.0, 0.8, 0.38))
+	hub_btn.pressed.connect(func() -> void: back_to_hub_requested.emit())
+	btns.add_child(hub_btn)
 
 	_over_layer.visible = false
+
+
+## 暂停面板（局内按 Esc 打开）：继续游戏 / 返回营地（带出本局金币）
+func _build_pause_panel() -> void:
+	_pause_layer = ColorRect.new()
+	_pause_layer.color = Color(0.02, 0.03, 0.06, 0.84)
+	_pause_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_root.add_child(_pause_layer)
+	_pause_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var center := CenterContainer.new()
+	_pause_layer.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	_pause_box = VBoxContainer.new()
+	_pause_box.add_theme_constant_override("separation", 16)
+	_pause_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	center.add_child(_pause_box)
+
+	var title := Label.new()
+	title.text = "已暂停"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 48)
+	title.add_theme_color_override("font_color", Color(0.98, 0.92, 0.7))
+	_pause_box.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "返回营地会结束本局，并把这局剩余的金币存入营地"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 19)
+	sub.add_theme_color_override("font_color", Color(0.65, 0.72, 0.86))
+	_pause_box.add_child(sub)
+
+	var resume_btn := Button.new()
+	resume_btn.text = "继续游戏（Esc）"
+	resume_btn.custom_minimum_size = Vector2(420, 58)
+	resume_btn.focus_mode = Control.FOCUS_NONE
+	resume_btn.add_theme_font_size_override("font_size", 24)
+	_style_button(resume_btn)
+	resume_btn.pressed.connect(func() -> void: pause_resume_requested.emit())
+	_pause_box.add_child(resume_btn)
+
+	var hub_btn := Button.new()
+	hub_btn.text = "返回营地"
+	hub_btn.custom_minimum_size = Vector2(420, 58)
+	hub_btn.focus_mode = Control.FOCUS_NONE
+	hub_btn.add_theme_font_size_override("font_size", 24)
+	_style_button(hub_btn, Color(1.0, 0.8, 0.38))
+	hub_btn.pressed.connect(func() -> void: pause_hub_requested.emit())
+	_pause_box.add_child(hub_btn)
+
+	_pause_layer.visible = false
+
+
+func show_pause() -> void:
+	_pause_layer.visible = true
+
+
+func hide_pause() -> void:
+	_pause_layer.visible = false
 
 
 func _style_button(btn: Button, accent: Color = Color(0.35, 0.55, 0.8)) -> void:
@@ -589,23 +672,34 @@ func hide_reward() -> void:
 	_reward_layer.visible = false
 
 
-func show_game_over(floor_num: int, kills: int, coins: int = 0) -> void:
+## 死亡结算；camp_gold >= 0 时在下方显示「本局金币已存入营地（营地金币 N）」
+func show_game_over(floor_num: int, kills: int, coins: int = 0, camp_gold: int = -1) -> void:
 	_over_title.text = "你倒下了"
 	_over_title.add_theme_color_override("font_color", Color(1.0, 0.5, 0.5))
 	_over_stats.text = "到达第 %d 层   ·   击杀 %d 个敌人   ·   金币 %d" % [floor_num, kills, coins]
+	if camp_gold >= 0:
+		_over_stats.text += "\n本局金币已存入营地（营地金币 %d）" % camp_gold
 	_over_layer.visible = true
 
 
 ## 通关结算（打败第 5 大层大 BOSS 并选完奖励后）
-func show_victory(floor_num: int, kills: int, coins: int = 0) -> void:
+func show_victory(floor_num: int, kills: int, coins: int = 0, camp_gold: int = -1) -> void:
 	_over_title.text = "通关！余烬不灭"
 	_over_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.4))
 	_over_stats.text = "击破全部 %d 层   ·   总击杀 %d 个敌人   ·   金币 %d" % [floor_num, kills, coins]
+	if camp_gold >= 0:
+		_over_stats.text += "\n本局金币已存入营地（营地金币 %d）" % camp_gold
 	_over_layer.visible = true
 
 
 func hide_game_over() -> void:
 	_over_layer.visible = false
+
+
+## 暂停中按 Esc：通知 main 继续游戏（HUD 的 process_mode 是 ALWAYS，暂停时也能收到输入）
+func _unhandled_input(event: InputEvent) -> void:
+	if _pause_layer != null and _pause_layer.visible and event.is_action_pressed("pause"):
+		pause_resume_requested.emit()
 
 
 # ---------------------------------------------------------------- 内部逻辑

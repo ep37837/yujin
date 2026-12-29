@@ -22,6 +22,10 @@ func _find_cell(dungeon, type_name: String) -> Vector2i:
 
 
 func _run() -> void:
+	# E 部分：截图使用独立临时存档，绝不读写玩家真实存档
+	var SaveData = load("res://scripts/save_data.gd")
+	SaveData.path = "user://shot_save.json"
+	SaveData.delete_save()
 	await process_frame
 	change_scene_to_file("res://scenes/main.tscn")
 	for i in 14:
@@ -151,4 +155,63 @@ func _run() -> void:
 	await _shot(out_dir, "ember_hex_tiers.png", "hex_tiers")
 	main.hud.hide_reward()
 
+	# ⑪ E 部分：暂停菜单 → 主菜单 → 局外营地（第 1 层 / NPC 对话 / 传送石碑 / 第 2 层）
+	main._show_weapon_select()
+	main._on_weapon_chosen("sword")
+	for i in 20:
+		await process_frame
+	main.coins = 126
+	main._toggle_pause()
+	for i in 6:
+		await process_frame
+	await _shot(out_dir, "ember_pause.png", "pause")
+	main._resume_from_pause()
+	main._bank_run_coins(false)
+	for i in 3:
+		await process_frame
+
+	change_scene_to_file("res://scenes/title.tscn")
+	for i in 10:
+		await process_frame
+	await _shot(out_dir, "ember_title.png", "title")
+
+	change_scene_to_file("res://scenes/hub.tscn")
+	for i in 16:
+		await process_frame
+	var hub = current_scene
+	hub._set_layer(1)
+	for i in 16:
+		await process_frame
+	await _shot(out_dir, "ember_hub.png", "hub")
+
+	# 铁匠对话（金币足够：营地里已有刚才存入的金币 + 通关奖励）
+	SaveData.add_gold(60)
+	hub._update_header()
+	for it in hub._interactables:
+		if String(it["kind"]) == "npc" and String(it["data"]["id"]) == "blacksmith":
+			hub._avatar.position = Vector3(it["pos"].x + 1.2, 0.0, it["pos"].z + 0.6)
+			break
+	hub._update_focus()
+	hub._try_interact()
+	for i in 8:
+		await process_frame
+	await _shot(out_dir, "ember_hub_dialog.png", "hub_dialog")
+	hub._close_dialog()
+
+	# 传送石碑（五层全通后列出 1~5 层）
+	for it in hub._interactables:
+		if String(it["kind"]) == "stone":
+			hub._avatar.position = Vector3(it["pos"].x, 0.0, it["pos"].z + 0.8)
+			break
+	hub._update_focus()
+	hub._try_interact()
+	for i in 8:
+		await process_frame
+	await _shot(out_dir, "ember_hub_teleport.png", "hub_teleport")
+	hub._on_dialog_option("tp:2")
+	for i in 14:
+		await process_frame
+	await _shot(out_dir, "ember_hub_layer2.png", "hub_layer2")
+
+	SaveData.delete_save()
 	quit()

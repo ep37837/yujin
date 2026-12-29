@@ -72,6 +72,10 @@ func _hex_stats_changed(a: Array, b: Array) -> bool:
 
 
 func _run() -> void:
+	# E 部分：自检使用独立临时存档，绝不读写玩家真实存档 user://save.json
+	var SaveData = load("res://scripts/save_data.gd")
+	SaveData.path = "user://flow_test_save.json"
+	SaveData.delete_save()
 	change_scene_to_file("res://scenes/main.tscn")
 	for i in 5:
 		await process_frame
@@ -589,4 +593,5 @@ func _run() -> void:
 
 	print("")
 	print("测试结果：%d 项通过，%d 项失败" % [_passed, _failed])
+	SaveData.delete_save()
 	quit(0 if _failed == 0 else 1)

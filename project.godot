@@ -12,7 +12,7 @@ config_version=5
 
 config/name="余烬"
 config/description="2.5D 动作肉鸽原型（Godot 4）：3D 场景 + 倾斜俯视相机 + 精灵角色。"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/title.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://icon.svg"
 

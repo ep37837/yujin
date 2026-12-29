@@ -22,6 +22,7 @@ const Weapons := preload("res://scripts/weapons.gd")
 const Fx := preload("res://scripts/fx.gd")
 const WorldData := preload("res://scripts/world_data.gd")
 const Dungeon := preload("res://scripts/dungeon.gd")
+const SaveData := preload("res://scripts/save_data.gd")
 const PLAYER_TEX := preload("res://assets/sprites/player.png")
 const ROCK_TEX := preload("res://assets/sprites/rock.png")
 const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
@@ -72,6 +73,7 @@ var _enemies_alive: int = 0
 # 海克斯三选一（D 部分）：当前展示的 3 个海克斯字典 + 每格是否已经刷新过
 var _reward_hexes: Array[Dictionary] = []
 var _reward_refreshed: Array[bool] = []
+var _run_banked: bool = false      # 本局金币是否已经存入营地（防止重复结算）
 
 # 镜头震动
 var _cam_base: Vector3 = Vector3(0.0, 16.5, 10.3)
@@ -92,6 +94,7 @@ var _shake_t: float = 0.0
 
 func _ready() -> void:
 	randomize()
+	SaveData.ensure_loaded()
 	_setup_stage()
 	_build_walls()
 	_room_root = Node3D.new()
@@ -101,6 +104,9 @@ func _ready() -> void:
 	hud.reward_refresh_requested.connect(_on_reward_refresh)
 	hud.restart_requested.connect(_show_weapon_select)
 	hud.weapon_chosen.connect(_on_weapon_chosen)
+	hud.back_to_hub_requested.connect(_back_to_hub)
+	hud.pause_resume_requested.connect(_resume_from_pause)
+	hud.pause_hub_requested.connect(_pause_back_to_hub)
 	_show_weapon_select()
 
 
@@ -235,6 +241,7 @@ func start_run(weapon_id: String = "sword") -> void:
 	floor_num = 1
 	kills = 0
 	coins = 0
+	_run_banked = false
 	_reward_hexes.clear()
 	_reward_refreshed.clear()
 	state = State.PLAYING
@@ -249,6 +256,8 @@ func start_run(weapon_id: String = "sword") -> void:
 	player.position = Vector3.ZERO
 	actors.add_child(player)
 	player.equip_weapon(weapon_id)
+	# 局外成长（E 部分）：把 NPC 成长的加成写进玩家属性（在武器基础数值之后）
+	SaveData.apply_meta_bonuses(player)
 	player.hp_changed.connect(hud.update_hp)
 	player.mp_changed.connect(hud.update_mp)
 	player.energy_changed.connect(hud.update_energy)
@@ -916,10 +925,14 @@ func _on_reward_chosen(index: int) -> void:
 	hud.hide_reward()
 	_reward_hexes.clear()
 	_reward_refreshed.clear()
+	# 站在大层最后一小层（大 BOSS 层）→ 记录大层通关：解锁下一层局外营地
+	if WorldData.is_big_boss_floor(floor_num):
+		SaveData.record_big_boss_clear(WorldData.layer_index(floor_num))
 	if floor_num >= WorldData.total_floors():
 		# 打败了最后一个大层的大BOSS：通关
 		state = State.GAME_OVER
-		hud.show_victory(floor_num, kills, coins)
+		_bank_run_coins(true)
+		hud.show_victory(floor_num, kills, coins, SaveData.gold)
 		return
 	floor_num += 1
 	_build_floor()
@@ -927,11 +940,61 @@ func _on_reward_chosen(index: int) -> void:
 
 func _on_player_died() -> void:
 	state = State.GAME_OVER
-	hud.show_game_over(floor_num, kills, coins)
+	_bank_run_coins(false)
+	hud.show_game_over(floor_num, kills, coins, SaveData.gold)
+
+
+## 把本局剩余金币存入营地（一局只结算一次；死亡 / 通关 / 中途返回营地都会调用）
+func _bank_run_coins(victory: bool) -> int:
+	if _run_banked:
+		return 0
+	_run_banked = true
+	SaveData.finish_run(coins, floor_num, kills, victory)
+	return coins
+
+
+# ================================================================ 暂停 / 返回营地（E 部分）
+
+## 局内按 Esc：开 / 关暂停面板
+func _toggle_pause() -> void:
+	if state != State.PLAYING and state != State.REWARD:
+		return
+	var now_paused: bool = not get_tree().paused
+	get_tree().paused = now_paused
+	if now_paused:
+		hud.show_pause()
+	else:
+		hud.hide_pause()
+
+
+func _resume_from_pause() -> void:
+	get_tree().paused = false
+	hud.hide_pause()
+
+
+## 暂停面板「返回营地」：结束本局，剩余金币存入营地
+func _pause_back_to_hub() -> void:
+	get_tree().paused = false
+	hud.hide_pause()
+	_bank_run_coins(false)
+	get_tree().change_scene_to_file("res://scenes/hub.tscn")
+
+
+## 结算面板「返回营地」
+func _back_to_hub() -> void:
+	get_tree().paused = false
+	hud.hide_pause()
+	get_tree().change_scene_to_file("res://scenes/hub.tscn")
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	if event.is_action_pressed("pause"):
+		if state == State.WEAPON_SELECT:
+			get_tree().change_scene_to_file("res://scenes/hub.tscn")
+		else:
+			_toggle_pause()
 		return
 	if state == State.WEAPON_SELECT:
 		var wi := -1

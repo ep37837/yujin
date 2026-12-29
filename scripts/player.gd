@@ -52,6 +52,7 @@ var kill_heal: float = 0.0                     # 每次击杀回复生命
 var coin_mult: float = 1.0                     # 金币获取倍率
 var berserk: float = 0.0                       # 残血狂怒：损失全部生命时最多增伤的比例
 var revive_charges: int = 0                    # 剩余复活次数（不死鸟之羽）
+var damage_taken_mult: float = 1.0             # 受到伤害倍率（局外成长「精钢护甲」）
 var weapon_id: String = "sword"
 var weapon: Dictionary = {}
 var is_guarding: bool = false
@@ -408,7 +409,7 @@ func take_damage(amount: float, kind: String = "red") -> void:
 	if is_guarding and kind == "blue":
 		_on_guard_success()
 		return
-	hp = maxf(hp - amount, 0.0)
+	hp = maxf(hp - amount * damage_taken_mult, 0.0)
 	_hurt_flash = 0.15
 	_invuln = HURT_INVULN
 	hp_changed.emit(hp, max_hp)
