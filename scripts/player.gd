@@ -1,37 +1,67 @@
 extends CharacterBody3D
-## 玩家角色（2.5D）：在 XZ 水平面上移动 / 朝鼠标所指的地面方向挥砍 / 闪避（带无敌帧）/ 受伤与死亡
-## 角色外观用 Sprite3D 朝向相机（公告板），移动与判定全部在 3D 场景里完成。
+## 玩家角色（2.5D）：在 XZ 水平面上移动 / 朝鼠标所指地面方向攻击 / 闪避 / 防御与防反 / 武器招式
+##
+## 资源：
+## - 蓝条 mp：施放「特攻」消耗，会缓慢自动回复
+## - 能量 energy：普攻 / 特攻命中敌人积攒，满 100 后可施放「大招」（一次清空）
+## 防御：按住防御键进入防御姿态（移速降低），只能挡下「蓝光」攻击；
+##       成功格挡后进入短暂的「防反」状态，下一次攻击伤害 ×1.8。
 
 signal hp_changed(hp: float, max_hp: float)
+signal mp_changed(mp: float, max_mp: float)
+signal energy_changed(energy: float, max_energy: float)
 signal died
-signal attack_requested(pos: Vector3, yaw: float, dmg: float, range_scale: float)
+signal attack_requested(pos: Vector3, yaw: float, range_scale: float, damage: float, is_counter: bool)
+signal projectile_requested(origin: Vector3, dir: Vector3, spec: Dictionary)
+signal aoe_requested(pos: Vector3, radius: float, damage: float, delay: float, color: Color, is_counter: bool, energy_gain: float)
+signal ultimate_requested(weapon_id: String, pos: Vector3, aim_point: Vector3, is_counter: bool, dmg: float)
 signal dash_started(pos: Vector3, dir: Vector3, flip: bool)
 
-# ---------- 基础属性（强化道具会修改这些值，整局保留） ----------
-# 单位：米（原 2D 的 40 像素 = 1 米）
+const Weapons := preload("res://scripts/weapons.gd")
+const Fx := preload("res://scripts/fx.gd")
+
+# ---------- 基础属性（由武器的数据表设定，强化道具会在此基础上修改） ----------
 @export var max_hp: float = 100.0
 @export var damage: float = 12.0
 @export var attack_speed: float = 1.6          # 每秒攻击次数
-@export var move_speed: float = 5.75           # 米/秒（原 230 像素/秒）
+@export var move_speed: float = 5.75           # 米/秒
 @export var dash_cooldown_max: float = 0.9     # 闪避冷却（秒）
+
+var max_mp: float = 60.0
+var mp: float = 60.0
+var mp_regen: float = 4.0                      # 每秒回蓝
+const MAX_ENERGY: float = 100.0
+var energy: float = 0.0
 
 var hp: float = 100.0
 var lifesteal: float = 0.0                     # 吸血比例 0~1
-var attack_range_scale: float = 1.0            # 攻击范围倍率
+var attack_range_scale: float = 1.0            # 攻击范围倍率（强化用）
 var alive: bool = true
+var weapon_id: String = "sword"
+var weapon: Dictionary = {}
+var is_guarding: bool = false
 
-const DASH_SPEED: float = 16.5                 # 米/秒（原 660 像素/秒）
+const DASH_SPEED: float = 16.5
 const DASH_TIME: float = 0.16
-const HURT_INVULN: float = 0.35                # 受击后的短暂无敌
-const SPRITE_HEIGHT: float = 2.35              # 精灵在世界里的高度（米）
+const HURT_INVULN: float = 0.35
+const SPRITE_HEIGHT: float = 2.35
+const GUARD_SLOW: float = 0.45
+const COUNTER_MULT: float = 1.8
+const COUNTER_TIME: float = 1.4
+const GUARD_SUCCESS_INVULN: float = 0.2
 
 var _attack_cd: float = 0.0
+var _special_cd: float = 0.0
 var _dash_cd: float = 0.0
 var _dash_left: float = 0.0
 var _dash_dir: Vector3 = Vector3.RIGHT
 var _invuln: float = 0.0
 var _hurt_flash: float = 0.0
+var _counter_time: float = 0.0
 var _facing: Vector3 = Vector3.RIGHT
+var _combo_idx: int = 0
+#[调试/测试用] 设置后忽略鼠标瞄准，直接使用该方向
+var debug_aim: Variant = null
 
 @onready var sprite: Sprite3D = $Sprite
 @onready var shadow: MeshInstance3D = $Shadow
@@ -40,11 +70,28 @@ const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
 
 func _ready() -> void:
 	hp = max_hp
+	mp = max_mp
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	add_to_group("player")
 	_setup_sprite()
 	_setup_shadow()
+	if weapon.is_empty():
+		equip_weapon("sword")
 	hp_changed.emit(hp, max_hp)
+
+
+## 装配武器：把武器数据表里的基础数值写进玩家属性（开新一局 / 换武器时调用）
+func equip_weapon(id: String) -> void:
+	weapon_id = id
+	weapon = Weapons.get_data(id)
+	damage = float(weapon["damage"])
+	attack_speed = float(weapon["attack_speed"])
+	move_speed = float(weapon["move_speed"])
+	_combo_idx = 0
+	mp = max_mp
+	energy = 0.0
+	mp_changed.emit(mp, max_mp)
+	energy_changed.emit(energy, MAX_ENERGY)
 
 
 ## 让精灵始终朝向相机，并让脚底正好落在角色原点（地面）上
@@ -59,7 +106,6 @@ func _setup_sprite() -> void:
 	sprite.position = Vector3(0.0, SPRITE_HEIGHT * 0.5, 0.0)
 
 
-## 脚下的一块贴地圆形阴影（假的投影，Sprite3D 没法投射真实阴影）
 func _setup_shadow() -> void:
 	shadow.mesh = make_shadow_mesh(1.4)
 	shadow.position = Vector3(0.0, 0.03, 0.0)
@@ -81,12 +127,22 @@ func _physics_process(delta: float) -> void:
 	if not alive:
 		return
 	_attack_cd = maxf(_attack_cd - delta, 0.0)
+	_special_cd = maxf(_special_cd - delta, 0.0)
 	_dash_cd = maxf(_dash_cd - delta, 0.0)
 	_invuln = maxf(_invuln - delta, 0.0)
 	_hurt_flash = maxf(_hurt_flash - delta, 0.0)
+	_counter_time = maxf(_counter_time - delta, 0.0)
+
+	# 蓝条自动回复
+	if mp < max_mp:
+		mp = minf(mp + mp_regen * delta, max_mp)
+		mp_changed.emit(mp, max_mp)
 
 	var iv := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var dir := Vector3(iv.x, 0.0, iv.y)
+
+	# ---------- 防御（按住） ----------
+	is_guarding = Input.is_action_pressed("guard") and _dash_left <= 0.0
 
 	# ---------- 闪避 ----------
 	if Input.is_action_just_pressed("dash") and _dash_cd <= 0.0:
@@ -100,7 +156,7 @@ func _physics_process(delta: float) -> void:
 		_dash_left = maxf(_dash_left - delta, 0.0)
 		velocity = _dash_dir * DASH_SPEED
 	else:
-		velocity = dir * move_speed
+		velocity = dir * move_speed * (GUARD_SLOW if is_guarding else 1.0)
 	velocity.y = 0.0
 	move_and_slide()
 
@@ -110,20 +166,30 @@ func _physics_process(delta: float) -> void:
 		if absf(_facing.x) > 0.15:
 			sprite.flip_h = _facing.x < 0.0
 
-	# ---------- 受击 / 无敌帧的视觉反馈 ----------
+	# ---------- 受击 / 无敌帧 / 防御 / 防反的视觉反馈 ----------
 	if _invuln > 0.0:
 		sprite.modulate = Color(0.75, 0.95, 1.0, 0.55)
 	elif _hurt_flash > 0.0:
 		sprite.modulate = Color(1.0, 0.45, 0.45)
+	elif is_guarding:
+		sprite.modulate = Color(0.55, 0.8, 1.05)
+	elif _counter_time > 0.0:
+		sprite.modulate = Color(1.0, 0.9, 0.55)
 	else:
 		sprite.modulate = Color.WHITE
 
-	# ---------- 攻击（按住可连续攻击） ----------
-	if Input.is_action_pressed("attack") and _attack_cd <= 0.0:
-		_attack()
+	# ---------- 攻击输入 ----------
+	if Input.is_action_just_pressed("ultimate") and energy >= MAX_ENERGY:
+		_do_ultimate()
+	if Input.is_action_just_pressed("special_attack") and _special_cd <= 0.0 and _dash_left <= 0.0:
+		_try_special()
+	if Input.is_action_pressed("attack") and _attack_cd <= 0.0 and _dash_left <= 0.0:
+		_do_normal()
 
 
-## 鼠标射线与地面（y = 0）的交点，用于把鼠标位置换算成世界里的瞄准点
+# ================================================================ 瞄准
+
+## 鼠标射线与地面（y = 0）的交点
 func _mouse_ground_point() -> Variant:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
@@ -139,9 +205,12 @@ func _mouse_ground_point() -> Variant:
 	return from + ray_dir * t
 
 
-func _attack() -> void:
-	_attack_cd = 1.0 / maxf(attack_speed, 0.1)
-	# 朝鼠标所指的地面位置挥砍；拿不到时退回到移动朝向
+func _aim_dir() -> Vector3:
+	if debug_aim != null:
+		var a: Vector3 = debug_aim
+		a.y = 0.0
+		if a.length() > 0.01:
+			return a.normalized()
 	var aim: Vector3 = _facing
 	var pt = _mouse_ground_point()
 	if pt != null:
@@ -149,17 +218,170 @@ func _attack() -> void:
 		aim.y = 0.0
 	if aim.length() < 0.15:
 		aim = _facing
-	aim = aim.normalized()
+	return aim.normalized()
+
+
+func _aim_point() -> Vector3:
+	if debug_aim != null:
+		var a: Vector3 = debug_aim
+		a.y = 0.0
+		if a.length() > 0.01:
+			return global_position + a.normalized() * 4.0
+	var pt = _mouse_ground_point()
+	if pt != null:
+		return Vector3(pt.x, 0.0, pt.z)
+	return global_position + _facing * 4.0
+
+
+func _face(aim: Vector3) -> void:
 	_facing = aim
 	if absf(aim.x) > 0.15:
 		sprite.flip_h = aim.x < 0.0
-	# 3D 里绕 Y 轴旋转：让挥砍的局部 +X 轴对准瞄准方向
-	var yaw := atan2(-aim.z, aim.x)
-	attack_requested.emit(global_position + aim * 0.25, yaw, damage, attack_range_scale)
 
 
-func take_damage(amount: float) -> void:
+func _yaw_of(dir: Vector3) -> float:
+	return atan2(-dir.z, dir.x)
+
+
+# ================================================================ 伤害倍率与防反
+
+## 强化加的攻击力相对于武器基础值的倍率（让特攻 / 大招一起成长）
+func _dmg_scale() -> float:
+	return damage / maxf(float(weapon.get("damage", 12.0)), 0.01)
+
+
+func counter_ready() -> bool:
+	return _counter_time > 0.0
+
+
+func _consume_counter() -> bool:
+	if _counter_time > 0.0:
+		_counter_time = 0.0
+		return true
+	return false
+
+
+# ================================================================ 普攻
+
+func _do_normal() -> void:
+	_attack_cd = 1.0 / maxf(attack_speed, 0.1)
+	var aim := _aim_dir()
+	_face(aim)
+	var is_counter := _consume_counter()
+	var mult := COUNTER_MULT if is_counter else 1.0
+	var normal: Dictionary = weapon["normal"]
+	var kb_mult := 1.5 if is_counter else 1.0
+
+	match weapon_id:
+		"sword":
+			var combo: Array = normal["combo"]
+			var m: float = float(combo[_combo_idx % combo.size()])
+			_combo_idx += 1
+			var r: float = float(normal["range"]) * (1.2 if m > 1.0 else 1.0) * attack_range_scale
+			attack_requested.emit(global_position + aim * 0.25, _yaw_of(aim), r, damage * m * mult, is_counter)
+		"dual":
+			attack_requested.emit(global_position + aim * 0.25, _yaw_of(aim), float(normal["range"]) * attack_range_scale, damage * mult, is_counter)
+		"hammer":
+			attack_requested.emit(global_position + aim * 0.35, _yaw_of(aim), float(normal["range"]) * attack_range_scale, damage * mult, is_counter)
+		"bow":
+			projectile_requested.emit(global_position, aim, {
+				"damage": damage * mult,
+				"speed": 18.0, "pierce": 0, "lifetime": 0.95, "radius": 0.28 * attack_range_scale,
+				"color": Color(0.62, 1.0, 0.68), "knockback": 4.0 * kb_mult,
+				"energy_gain": 8.0, "is_counter": is_counter, "scale": 0.9,
+			})
+		"staff":
+			projectile_requested.emit(global_position, aim, {
+				"damage": damage * mult,
+				"speed": 13.0, "pierce": 0, "lifetime": 1.3, "radius": 0.32 * attack_range_scale,
+				"color": Color(0.8, 0.58, 1.0), "knockback": 3.0 * kb_mult,
+				"energy_gain": 8.0, "is_counter": is_counter, "scale": 1.05,
+			})
+
+
+# ================================================================ 特攻（消耗蓝条）
+
+func _try_special() -> void:
+	var sp: Dictionary = weapon["special"]
+	var cost: float = float(sp["mp"])
+	if mp + 0.001 < cost:
+		return
+	_special_cd = 0.45
+	mp = maxf(mp - cost, 0.0)
+	mp_changed.emit(mp, max_mp)
+
+	var aim := _aim_dir()
+	_face(aim)
+	var is_counter := _consume_counter()
+	var mult := COUNTER_MULT if is_counter else 1.0
+	var kb_mult := 1.5 if is_counter else 1.0
+	var sp_dmg: float = float(sp["damage"]) * _dmg_scale() * mult
+
+	match weapon_id:
+		"sword":
+			# 剑气斩：一道可穿透 3 个敌人的远程剑气
+			projectile_requested.emit(global_position + aim * 0.5, aim, {
+				"damage": sp_dmg,
+				"speed": 16.0, "pierce": 3, "lifetime": 0.85, "radius": 0.75,
+				"color": Color(0.62, 0.9, 1.0), "knockback": 8.0 * kb_mult,
+				"energy_gain": 14.0, "is_counter": is_counter,
+				"texture": "res://assets/sprites/slash.png", "pixel_size": 0.022,
+			})
+		"dual":
+			# 突进斩：向前突进 3 米，落点范围斩击
+			var start_pos := global_position
+			move_and_collide(aim * 3.0)
+			global_position.y = 0.0
+			_invuln = maxf(_invuln, 0.25)
+			dash_started.emit(start_pos, aim, sprite.flip_h)
+			aoe_requested.emit(global_position + aim * 0.4, 1.8, sp_dmg, 0.04, Color(0.6, 0.95, 1.0), is_counter, 14.0)
+		"bow":
+			# 蓄力穿透箭
+			projectile_requested.emit(global_position, aim, {
+				"damage": sp_dmg,
+				"speed": 24.0, "pierce": 6, "lifetime": 0.95, "radius": 0.42,
+				"color": Color(0.85, 1.0, 0.85), "knockback": 9.0 * kb_mult,
+				"energy_gain": 14.0, "is_counter": is_counter, "scale": 1.5,
+			})
+		"hammer":
+			# 砸地冲击：前方落点圆形震击
+			aoe_requested.emit(global_position + aim * 1.9, 2.4, sp_dmg, 0.1, Color(1.0, 0.75, 0.35), is_counter, 14.0)
+		"staff":
+			# 追踪弹：三枚扇形射出、会自动转向敌人的魔法弹
+			for ang in [-0.35, 0.0, 0.35]:
+				var d: Vector3 = aim.rotated(Vector3.UP, ang)
+				projectile_requested.emit(global_position, d, {
+					"damage": sp_dmg,
+					"speed": 11.0, "pierce": 0, "lifetime": 1.9, "radius": 0.36,
+					"color": Color(1.0, 0.62, 0.9), "knockback": 4.0 * kb_mult,
+					"energy_gain": 14.0, "is_counter": is_counter, "homing": 3.6, "scale": 1.25,
+				})
+
+
+# ================================================================ 大招（能量满）
+
+func _do_ultimate() -> void:
+	if energy < MAX_ENERGY:
+		return
+	var is_counter := _consume_counter()
+	var mult := COUNTER_MULT if is_counter else 1.0
+	var dmg: float = float(weapon["ult"]["damage"]) * _dmg_scale() * mult
+	energy = 0.0
+	energy_changed.emit(energy, MAX_ENERGY)
+	_invuln = maxf(_invuln, 0.5)
+	var aim := _aim_dir()
+	_face(aim)
+	ultimate_requested.emit(weapon_id, global_position, _aim_point(), is_counter, dmg)
+
+
+# ================================================================ 受击 / 防御
+
+## kind: "blue" 可被防御挡下并触发防反；"red" 只能闪避
+func take_damage(amount: float, kind: String = "red") -> void:
 	if not alive or _invuln > 0.0:
+		return
+	if is_guarding and kind == "blue":
+		_on_guard_success()
 		return
 	hp = maxf(hp - amount, 0.0)
 	_hurt_flash = 0.15
@@ -169,6 +391,16 @@ func take_damage(amount: float) -> void:
 		_die()
 
 
+func _on_guard_success() -> void:
+	_counter_time = COUNTER_TIME
+	_invuln = maxf(_invuln, GUARD_SUCCESS_INVULN)
+	energy = minf(energy + 15.0, MAX_ENERGY)
+	energy_changed.emit(energy, MAX_ENERGY)
+	Fx.popup(self, global_position, "格挡!", Color(0.55, 0.85, 1.0), 64)
+	Fx.ring_burst(self, Vector3(global_position.x, 0.05, global_position.z), 1.5, Color(0.55, 0.85, 1.0), 0.3, 0.25)
+	Fx.shake(self, 0.12)
+
+
 func heal(amount: float) -> void:
 	if not alive:
 		return
@@ -176,10 +408,18 @@ func heal(amount: float) -> void:
 	hp_changed.emit(hp, max_hp)
 
 
-## 攻击命中后由挥砍弧光调用，用于吸血类强化
-func on_damage_dealt(amount: float) -> void:
-	if lifesteal > 0.0 and alive:
+## 攻击命中敌人后由判定脚本调用：吸血 + 攒能量（+ 命中回一点蓝）
+func on_damage_dealt(amount: float, energy_gain: float = 8.0, mp_gain: float = 2.0) -> void:
+	if not alive:
+		return
+	if lifesteal > 0.0:
 		heal(amount * lifesteal)
+	if energy_gain > 0.0:
+		energy = minf(energy + energy_gain, MAX_ENERGY)
+		energy_changed.emit(energy, MAX_ENERGY)
+	if mp_gain > 0.0:
+		mp = minf(mp + mp_gain, max_mp)
+		mp_changed.emit(mp, max_mp)
 
 
 ## 给 HUD 显示闪避冷却用：0 表示已就绪
@@ -189,6 +429,7 @@ func dash_ratio() -> float:
 
 func _die() -> void:
 	alive = false
+	is_guarding = false
 	velocity = Vector3.ZERO
 	sprite.modulate = Color.WHITE
 	died.emit()

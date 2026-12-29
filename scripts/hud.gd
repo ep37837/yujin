@@ -1,17 +1,27 @@
 extends CanvasLayer
-## 界面层：血条、层数/击杀信息、闪避状态、三选一强化面板、游戏结束面板
+## 界面层：血条 / 蓝条 / 能量条、武器与招式提示、防御与防反状态、武器选择面板、三选一强化面板、结算面板
 ## 全部用代码创建控件，方便后续直接改样式
 
 signal reward_chosen(index: int)
 signal restart_requested
+signal weapon_chosen(id: String)
 
 var _root: Control
 var _hp_bar: ProgressBar
 var _hp_label: Label
+var _mp_bar: ProgressBar
+var _mp_label: Label
+var _energy_bar: ProgressBar
+var _energy_label: Label
 var _floor_label: Label
 var _enemies_label: Label
 var _kills_label: Label
 var _dash_label: Label
+var _guard_label: Label
+var _weapon_label: Label
+
+var _weapon_layer: ColorRect
+var _weapon_box: VBoxContainer
 
 var _reward_layer: ColorRect
 var _reward_box: VBoxContainer
@@ -20,6 +30,7 @@ var _over_layer: ColorRect
 var _over_stats: Label
 
 var _dash_ready: bool = true
+var _guard_text: String = ""
 
 
 func _ready() -> void:
@@ -42,38 +53,54 @@ func _ready() -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_build_status_bar()
+	_build_weapon_select_panel()
 	_build_reward_panel()
 	_build_gameover_panel()
 
 
 # ---------------------------------------------------------------- 构建界面
 
-func _build_status_bar() -> void:
-	# 血条
-	_hp_bar = ProgressBar.new()
-	_hp_bar.position = Vector2(24, 18)
-	_hp_bar.size = Vector2(320, 26)
-	_hp_bar.max_value = 100.0
-	_hp_bar.value = 100.0
-	_hp_bar.show_percentage = false
+func _make_bar(pos: Vector2, size: Vector2, fill_color: Color, border_color: Color, font_size: int) -> Array:
+	var bar := ProgressBar.new()
+	bar.position = pos
+	bar.size = size
+	bar.max_value = 100.0
+	bar.value = 100.0
+	bar.show_percentage = false
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(0.07, 0.08, 0.13, 0.9)
-	bg.set_corner_radius_all(9)
+	bg.set_corner_radius_all(8)
 	bg.set_border_width_all(2)
-	bg.border_color = Color(0.28, 0.34, 0.48)
+	bg.border_color = border_color
 	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color(0.9, 0.26, 0.32)
-	fill.set_corner_radius_all(9)
-	_hp_bar.add_theme_stylebox_override("background", bg)
-	_hp_bar.add_theme_stylebox_override("fill", fill)
-	_root.add_child(_hp_bar)
+	fill.bg_color = fill_color
+	fill.set_corner_radius_all(8)
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill)
+	_root.add_child(bar)
 
-	_hp_label = Label.new()
-	_hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_hp_label.add_theme_font_size_override("font_size", 16)
-	_hp_bar.add_child(_hp_label)
-	_hp_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var label := Label.new()
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", font_size)
+	bar.add_child(label)
+	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return [bar, label]
+
+
+func _build_status_bar() -> void:
+	# 左上角三条：生命（红）/ 蓝条（蓝）/ 能量（橙）
+	var hp_pair := _make_bar(Vector2(24, 16), Vector2(320, 26), Color(0.9, 0.26, 0.32), Color(0.28, 0.34, 0.48), 16)
+	_hp_bar = hp_pair[0]
+	_hp_label = hp_pair[1]
+
+	var mp_pair := _make_bar(Vector2(24, 48), Vector2(320, 19), Color(0.25, 0.55, 0.95), Color(0.22, 0.32, 0.55), 13)
+	_mp_bar = mp_pair[0]
+	_mp_label = mp_pair[1]
+
+	var en_pair := _make_bar(Vector2(24, 72), Vector2(320, 17), Color(1.0, 0.72, 0.25), Color(0.42, 0.34, 0.2), 12)
+	_energy_bar = en_pair[0]
+	_energy_label = en_pair[1]
 
 	# 顶部中间：层数 + 剩余敌人
 	_floor_label = Label.new()
@@ -101,9 +128,27 @@ func _build_status_bar() -> void:
 	_kills_label.text = "击杀：0"
 	_root.add_child(_kills_label)
 
-	# 左下角：闪避冷却
+	# 左下：武器 / 招式信息
+	_weapon_label = Label.new()
+	_weapon_label.position = Vector2(24, 588)
+	_weapon_label.size = Vector2(760, 28)
+	_weapon_label.add_theme_font_size_override("font_size", 18)
+	_weapon_label.add_theme_color_override("font_color", Color(0.95, 0.9, 0.78))
+	_weapon_label.text = "武器：祖传宝剑 ｜ 特攻【剑气斩】20蓝 ｜ 大招【剑阵】"
+	_root.add_child(_weapon_label)
+
+	# 左下：防御 / 防反状态
+	_guard_label = Label.new()
+	_guard_label.position = Vector2(24, 620)
+	_guard_label.size = Vector2(760, 28)
+	_guard_label.add_theme_font_size_override("font_size", 18)
+	_guard_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45))
+	_guard_label.text = ""
+	_root.add_child(_guard_label)
+
+	# 左下：闪避冷却
 	_dash_label = Label.new()
-	_dash_label.position = Vector2(26, 664)
+	_dash_label.position = Vector2(24, 660)
 	_dash_label.size = Vector2(360, 30)
 	_dash_label.add_theme_font_size_override("font_size", 19)
 	_dash_label.text = "闪避 [空格]：就绪"
@@ -112,13 +157,54 @@ func _build_status_bar() -> void:
 
 	# 右下角：操作提示
 	var hint := Label.new()
-	hint.position = Vector2(860, 664)
-	hint.size = Vector2(396, 30)
+	hint.position = Vector2(560, 660)
+	hint.size = Vector2(696, 30)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	hint.add_theme_font_size_override("font_size", 17)
+	hint.add_theme_font_size_override("font_size", 16)
 	hint.add_theme_color_override("font_color", Color(0.62, 0.68, 0.8))
-	hint.text = "移动 WASD / 方向键    攻击 鼠标左键 / J"
+	hint.text = "移动 WASD ｜ 普攻 左键/J ｜ 特攻 右键/K ｜ 防御 L ｜ 大招 U ｜ 闪避 空格"
 	_root.add_child(hint)
+
+
+func _build_weapon_select_panel() -> void:
+	_weapon_layer = ColorRect.new()
+	_weapon_layer.color = Color(0.02, 0.03, 0.06, 0.95)
+	_weapon_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_root.add_child(_weapon_layer)
+	_weapon_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var center := CenterContainer.new()
+	_weapon_layer.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	center.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "余烬 · 选择武器"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 40)
+	title.add_theme_color_override("font_color", Color(0.98, 0.92, 0.7))
+	vbox.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "点击卡片，或按键盘 1 ~ 5 选择（灰色为尚未解锁）"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 17)
+	sub.add_theme_color_override("font_color", Color(0.65, 0.72, 0.86))
+	vbox.add_child(sub)
+
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 6)
+	vbox.add_child(spacer)
+
+	_weapon_box = VBoxContainer.new()
+	_weapon_box.add_theme_constant_override("separation", 10)
+	vbox.add_child(_weapon_box)
+
+	_weapon_layer.visible = false
 
 
 func _build_reward_panel() -> void:
@@ -220,11 +306,17 @@ func _style_button(btn: Button) -> void:
 	var pressed: StyleBoxFlat = normal.duplicate()
 	pressed.bg_color = Color(0.09, 0.12, 0.2, 0.98)
 
+	var disabled: StyleBoxFlat = normal.duplicate()
+	disabled.bg_color = Color(0.08, 0.09, 0.12, 0.92)
+	disabled.border_color = Color(0.22, 0.24, 0.3)
+
 	btn.add_theme_stylebox_override("normal", normal)
 	btn.add_theme_stylebox_override("hover", hover)
 	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("disabled", disabled)
 	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	btn.add_theme_color_override("font_color", Color(0.93, 0.96, 1.0))
+	btn.add_theme_color_override("font_disabled_color", Color(0.45, 0.47, 0.53))
 
 
 # ---------------------------------------------------------------- 对外接口
@@ -232,7 +324,24 @@ func _style_button(btn: Button) -> void:
 func update_hp(hp: float, max_hp: float) -> void:
 	_hp_bar.max_value = max_hp
 	_hp_bar.value = hp
-	_hp_label.text = "%d / %d" % [int(ceil(hp)), int(max_hp)]
+	_hp_label.text = "生命 %d / %d" % [int(ceil(hp)), int(max_hp)]
+
+
+func update_mp(mp: float, max_mp: float) -> void:
+	_mp_bar.max_value = max_mp
+	_mp_bar.value = mp
+	_mp_label.text = "蓝条 %d / %d" % [int(mp), int(max_mp)]
+
+
+func update_energy(energy: float, max_energy: float) -> void:
+	_energy_bar.max_value = max_energy
+	_energy_bar.value = energy
+	if energy >= max_energy:
+		_energy_label.text = "能量已满！按 U 释放大招"
+		_energy_label.add_theme_color_override("font_color", Color(0.1, 0.08, 0.02))
+	else:
+		_energy_label.text = "能量 %d / %d" % [int(energy), int(max_energy)]
+		_energy_label.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 
 
 func set_floor(n: int) -> void:
@@ -245,6 +354,48 @@ func set_enemies(n: int) -> void:
 
 func set_kills(n: int) -> void:
 	_kills_label.text = "击杀：%d" % n
+
+
+## 把当前武器的招式信息显示在左下角
+func set_weapon(data: Dictionary) -> void:
+	if data.is_empty():
+		return
+	var sp: Dictionary = data["special"]
+	var ult: Dictionary = data["ult"]
+	_weapon_label.text = "武器：%s ｜ 特攻【%s】%d 蓝 ｜ 大招【%s】（能量满后按 U）" % [
+		data["name"], sp["name"], int(float(sp["mp"])), ult["name"]
+	]
+
+
+## 开局五选一武器面板
+func show_weapon_select(items: Array) -> void:
+	for c in _weapon_box.get_children():
+		_weapon_box.remove_child(c)
+		c.queue_free()
+	for item in items:
+		var unlocked: bool = item["unlocked"]
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(880, 86)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 19)
+		_style_button(btn)
+		var text: String = "%d. %s 【%s】%s\n%s\n特攻：%s（%d 蓝）    大招：%s" % [
+			item["index"], item["name"], item["tag"], "" if unlocked else "    【未解锁 · 在局外获得】",
+			item["desc"], item["special_name"], int(item["special_mp"]), item["ult_name"],
+		]
+		if unlocked:
+			btn.text = text
+			var id: String = item["id"]
+			btn.pressed.connect(func() -> void: weapon_chosen.emit(id))
+		else:
+			btn.text = text
+			btn.disabled = true
+		_weapon_box.add_child(btn)
+	_weapon_layer.visible = true
+
+
+func hide_weapon_select() -> void:
+	_weapon_layer.visible = false
 
 
 func show_reward(items: Array) -> void:
@@ -287,13 +438,27 @@ func _process(_delta: float) -> void:
 	var p = get_tree().get_first_node_in_group("player")
 	if p == null:
 		return
+	# 闪避冷却
 	var ready_now: bool = p.dash_ratio() <= 0.0
-	if ready_now == _dash_ready:
-		return
-	_dash_ready = ready_now
-	if ready_now:
-		_dash_label.text = "闪避 [空格]：就绪"
-		_dash_label.add_theme_color_override("font_color", Color(0.55, 0.95, 0.7))
-	else:
-		_dash_label.text = "闪避 [空格]：冷却中…"
-		_dash_label.add_theme_color_override("font_color", Color(0.6, 0.65, 0.75))
+	if ready_now != _dash_ready:
+		_dash_ready = ready_now
+		if ready_now:
+			_dash_label.text = "闪避 [空格]：就绪"
+			_dash_label.add_theme_color_override("font_color", Color(0.55, 0.95, 0.7))
+		else:
+			_dash_label.text = "闪避 [空格]：冷却中…"
+			_dash_label.add_theme_color_override("font_color", Color(0.6, 0.65, 0.75))
+
+	# 防御 / 防反状态
+	var gtext := ""
+	if p.counter_ready():
+		gtext = "防反就绪！下一次攻击伤害 ×1.8"
+	elif p.is_guarding:
+		gtext = "防御中：可挡蓝光攻击（红光只能闪避）"
+	if gtext != _guard_text:
+		_guard_text = gtext
+		_guard_label.text = gtext
+		if gtext.begins_with("防反"):
+			_guard_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.35))
+		else:
+			_guard_label.add_theme_color_override("font_color", Color(0.55, 0.85, 1.0))

@@ -1,0 +1,23 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/player_projectile.gd" id="1_proj"]
+[ext_resource type="Texture2D" path="res://assets/sprites/projectile.png" id="2_tex"]
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_proj"]
+radius = 0.3
+
+[node name="PlayerProjectile" type="Area3D"]
+collision_layer = 0
+collision_mask = 5
+script = ExtResource("1_proj")
+
+[node name="Sprite" type="Sprite3D" parent="."]
+texture = ExtResource("2_tex")
+billboard = 1
+alpha_cut = 1
+shaded = false
+double_sided = true
+pixel_size = 0.022
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+shape = SubResource("SphereShape3D_proj")

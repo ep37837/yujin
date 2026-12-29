@@ -1,9 +1,14 @@
 extends Area3D
 ## 挥砍弧光（2.5D）：出现瞬间对范围内（球形判定，中心在角色前方）的敌人造成一次伤害，然后淡出消失
+## 普通近战武器（剑 / 双刀 / 重锤）共用；范围大小由 main 传入的 scale 控制（0.85 米半径 → 1.0 倍）
+## 伤害判定约在「前方 0.9 米、半径 0.85 米」处，scale 1.0 时最远可打到约 1.75 米。
 
 var damage: float = 10.0
 var knockback: float = 6.5                   # 击退初速度（米/秒）
+var energy_gain: float = 8.0
+var is_counter: bool = false
 var owner_player = null
+var game = null
 
 var _hit: Array = []
 
@@ -32,5 +37,8 @@ func _on_body_entered(body) -> void:
 		dir = Vector3.RIGHT.rotated(Vector3.UP, rotation.y)
 	dir = dir.normalized()
 	var dealt: float = body.take_damage(damage, dir, knockback)
-	if dealt > 0.0 and is_instance_valid(owner_player) and owner_player.has_method("on_damage_dealt"):
-		owner_player.on_damage_dealt(dealt)
+	if dealt > 0.0:
+		if is_instance_valid(owner_player) and owner_player.has_method("on_damage_dealt"):
+			owner_player.on_damage_dealt(dealt, energy_gain, 2.0)
+		if game != null and game.has_method("on_enemy_hit"):
+			game.on_enemy_hit(body, dealt, body.global_position, is_counter)
