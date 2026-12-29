@@ -25,6 +25,7 @@ const Dungeon := preload("res://scripts/dungeon.gd")
 const SaveData := preload("res://scripts/save_data.gd")
 const Economy := preload("res://scripts/economy.gd")
 const RoomProps := preload("res://scripts/room_props.gd")
+const VIGNETTE_SHADER := preload("res://assets/shaders/vignette.gdshader")
 const PLAYER_TEX := preload("res://assets/sprites/player.png")
 const ROCK_TEX := preload("res://assets/sprites/rock.png")
 const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
@@ -36,12 +37,12 @@ const BACKDROP_DIR := "res://assets/backgrounds/"
 const VIEW_W := 1280.0
 const VIEW_H := 720.0
 const BACKDROP_DIST := 40.0      # 背景板挂在相机前方多远（要大于场景里所有物体的距离）
-# 2D 手绘底图铺满全屏（保留手绘观感），地面之上再叠一层纯 3D 建筑（柱子/火盆/摊位/宝箱台/BOSS 巨门）
-# 来制造真正的纵深和 3D 感，见 scripts/room_props.gd。
-# 战斗 / 宝箱 / 商店房用同一张大层战斗房手绘图当底图（地面线对齐可走区域远端屏幕 y≈150），
-# 宝箱房、商店房各自的不同主视觉改由按主角 2.35m 校准的 3D 宝箱/木摊位承担——原画里的宝箱/摊主画得太大，
+# 2D 手绘底图铺满全屏（保留手绘观感），地面之上再叠一层手绘立牌式 3D 布景（柱子/火盆/骷髅/宝箱/摊位/BOSS 巨门），
+# 近大远小 + 真实遮挡 + 镜头跟随视差 + 前景压暗大柱，制造真正的纵深与 3D 感，见 scripts/room_props.gd。
+# 战斗 / 宝箱 / 商店房用同一张大层战斗房手绘图当底图（地面线对齐可走区域），
+# 宝箱房、商店房各自的不同主视觉改由按主角 2.35m 校准的手绘立牌承担——原画里的宝箱/摊主画得太大，
 # 和主角站一起比例失调，所以不再整张铺到屏幕上（20 张母版仍保留在 assets/backgrounds/ 作设定图）。
-# BOSS 房用大层 BOSS 房手绘图（本身是远景巨门/祭坛，没有近景人物，比例没问题）+ 3D BOSS 环形巨门。
+# BOSS 房用大层 BOSS 房手绘图（本身是远景巨门/祭坛，没有近景人物，比例没问题）+ 手绘 BOSS 巨门立牌。
 const BACKDROP_LAYOUT := {
 	"battle": {"scale": 1.32, "top": -228.0},
 	"treasure": {"scale": 1.32, "top": -228.0},
@@ -60,8 +61,9 @@ const BACKDROP_TINT := {
 
 enum State { WEAPON_SELECT, PLAYING, REWARD, GAME_OVER }
 
-# ---------- 场地尺寸（单位：米；原 2D 的 40 像素 = 1 米） ----------
-const ARENA := Rect2(-14.0, -7.5, 28.0, 15.0)  # XZ 平面上可活动的矩形（x, z）
+# ---------- 场地尺寸（单位：米） ----------
+# 房间从 28×15 放大到 36×19（宽 +29%、深 +27%、面积 +63%），相机等比拉远保持同样的画面覆盖率，主角约 80px 高
+const ARENA := Rect2(-18.0, -9.5, 36.0, 19.0)  # XZ 平面上可活动的矩形（x, z）
 const WALL_THICKNESS := 0.8
 const WALL_HEIGHT := 2.4
 const ROCK_RADIUS := 0.55
@@ -71,19 +73,23 @@ const DOOR_SPRITE_H := 2.25
 
 # 四面门的位置（贴在对应墙的内侧）与「从某方向的门进入新房间后玩家的站位」
 const DOOR_POS := {
-	"N": Vector3(0.0, 0.0, -7.0),
-	"S": Vector3(0.0, 0.0, 7.0),
-	"W": Vector3(-13.5, 0.0, 0.0),
-	"E": Vector3(13.5, 0.0, 0.0),
+	"N": Vector3(0.0, 0.0, -9.0),
+	"S": Vector3(0.0, 0.0, 9.0),
+	"W": Vector3(-17.5, 0.0, 0.0),
+	"E": Vector3(17.5, 0.0, 0.0),
 }
 const DOOR_ENTER_POS := {
-	"N": Vector3(0.0, 0.0, 5.3),
-	"S": Vector3(0.0, 0.0, -5.3),
-	"W": Vector3(11.0, 0.0, 0.0),
-	"E": Vector3(-11.0, 0.0, 0.0),
+	"N": Vector3(0.0, 0.0, 6.8),
+	"S": Vector3(0.0, 0.0, -6.8),
+	"W": Vector3(14.4, 0.0, 0.0),
+	"E": Vector3(-14.4, 0.0, 0.0),
 }
 const DOOR_TRIGGER_DIST := 1.25   # 清空房间后，走到离门多近就切换房间
 const PICKUP_DIST := 1.2          # 宝箱结晶 / 商店商品的交互距离
+
+# 镜头轻微跟随主角，让近景布景相对 2D 底图产生视差（底图挂在相机上保持全屏不动）
+const CAM_FOLLOW_X := 0.95
+const CAM_FOLLOW_Z := 0.45
 
 var state: int = State.WEAPON_SELECT
 var floor_num: int = 1            # 全局层号 1~15（大层 = (floor_num-1)/3+1，小层 = (floor_num-1)%3+1）
@@ -106,8 +112,9 @@ var _run_banked: bool = false      # 本局金币是否已经存入营地（防�
 var coin_sources: Dictionary = {"kill": 0, "clear": 0, "treasure": 0, "first_clear": 0, "victory": 0}   # 本局金币来源明细（F 部分）
 var coins_spent: int = 0           # 本局在商店房花掉的金币
 
-# 镜头震动
-var _cam_base: Vector3 = Vector3(0.0, 16.5, 10.3)
+# 镜头
+var _cam_base: Vector3 = Vector3(0.0, 21.2, 13.24)
+var _cam_follow: Vector3 = Vector3.ZERO      # 镜头跟随主角的平滑偏移（做视差）
 var _shake_amount: float = 0.0
 var _shake_dur: float = 0.22
 var _shake_t: float = 0.0
@@ -118,7 +125,8 @@ var _backdrop_mat: StandardMaterial3D = null
 var _backdrop_cache: Dictionary = {}          # 贴图路径 -> Texture2D（加载过一次就缓存）
 var _wall_visuals: Array = []                 # 墙体网格 + 墙顶压边（换背景板时隐藏，碰撞体保留）
 var _backdrop_path_now: String = ""           # 当前显示的背景图路径（空 = 没加载到，退回 3D 地砖+墙体）
-var _props = null                             # RoomProps：当前房间的 3D 建筑（柱子/火盆/摊位/宝箱台/BOSS 巨门）
+var _props = null                             # RoomProps：当前房间的手绘立牌布景（柱子/火盆/宝箱/摊位/BOSS 巨门）
+var _vignette_layer: CanvasLayer = null       # 屏幕暗角（在 3D 之上、HUD 之下）
 
 @onready var camera: Camera3D = $Camera
 @onready var sun: DirectionalLight3D = $Sun
@@ -135,6 +143,7 @@ func _ready() -> void:
 	randomize()
 	SaveData.ensure_loaded()
 	_setup_stage()
+	_setup_vignette()
 	_build_walls()
 	_props = RoomProps.new()
 	_props.name = "RoomProps"
@@ -157,7 +166,8 @@ func _ready() -> void:
 
 ## 斜俯视相机（类似《哈迪斯》的倾斜俯视）与主光源
 func _setup_stage() -> void:
-	_cam_base = Vector3(0.0, 16.5, 10.3)
+	_cam_base = Vector3(0.0, 21.2, 13.24)
+	_cam_follow = Vector3.ZERO
 	camera.position = _cam_base
 	camera.rotation_degrees = Vector3(-58.0, 0.0, 0.0)
 	camera.fov = 46.0
@@ -168,6 +178,22 @@ func _setup_stage() -> void:
 	sun.shadow_enabled = true
 
 	_setup_backdrop()
+
+
+## 屏幕暗角：压暗四角与上下边缘，收拢视线、突出手绘场景，位于 3D 画面之上、HUD 之下
+func _setup_vignette() -> void:
+	_vignette_layer = CanvasLayer.new()
+	_vignette_layer.name = "Vignette"
+	_vignette_layer.layer = 0
+	add_child(_vignette_layer)
+	var rect := ColorRect.new()
+	rect.name = "VignetteRect"
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mat := ShaderMaterial.new()
+	mat.shader = VIGNETTE_SHADER
+	rect.material = mat
+	_vignette_layer.add_child(rect)
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 ## 创建手绘场景背景板：一块挂在相机前 40m 的无光照大平面，始终铺满屏幕、不会被 3D 物体挡住
@@ -263,6 +289,8 @@ func _set_backdrop_active(on: bool) -> void:
 			v.visible = not on
 	if _props != null:
 		_props.visible = on
+	if _vignette_layer != null:
+		_vignette_layer.visible = on
 
 
 ## 镜头震动：被击中 / 大招 / 格挡时调用，amount 为最大偏移（米）
@@ -274,14 +302,21 @@ func shake_camera(amount: float) -> void:
 
 func _process(delta: float) -> void:
 	_shop_msg_cd = maxf(_shop_msg_cd - delta, 0.0)
+	# 镜头轻微跟随主角（底图挂在相机上不动，3D 立牌会随距离产生前后视差）
+	var follow_target := Vector3.ZERO
+	if state == State.PLAYING and is_instance_valid(player) and player.alive:
+		var nx: float = clampf(player.position.x / 15.5, -1.0, 1.0)
+		var nz: float = clampf(player.position.z / 8.0, -1.0, 1.0)
+		follow_target = Vector3(nx * CAM_FOLLOW_X, 0.0, nz * CAM_FOLLOW_Z)
+	_cam_follow = _cam_follow.lerp(follow_target, 1.0 - exp(-4.2 * delta))
+	var cam_off: Vector3 = _cam_follow
 	if _shake_t > 0.0:
 		_shake_t = maxf(_shake_t - delta, 0.0)
 		var k: float = _shake_t / maxf(_shake_dur, 0.001)
-		var off := Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * _shake_amount * k
-		camera.position = _cam_base + off
+		cam_off += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * _shake_amount * k
 		if _shake_t <= 0.001:
-			camera.position = _cam_base
 			_shake_amount = 0.0
+	camera.position = _cam_base + cam_off
 
 
 ## 每物理帧检查：清空房间后走近门 → 切换房间；宝箱结晶 / 商店商品 → 靠近交互
@@ -602,7 +637,7 @@ func _spawn_boss(theme: Dictionary) -> void:
 	var e = EnemyScene.instantiate()
 	e.setup(int(info["kind"]), floor_num, opts)
 	e.projectile_parent = fx
-	e.position = Vector3(0.0, 0.0, -2.5)
+	e.position = Vector3(0.0, 0.0, -1.6)
 	e.died.connect(_on_enemy_died)
 	enemies_root.add_child(e)
 	_enemies_alive = 1
@@ -629,11 +664,11 @@ func _add_name_tag(e, text: String, color: Color, y: float) -> void:
 	e.add_child(l)
 
 
-## 宝箱房：中间一个金色「余烬结晶」，走近拾取 +15 金币（数值见 economy.gd :: TREASURE_COINS）
+## 宝箱房：宝箱立牌前悬浮一个金色「余烬结晶」，走近拾取 +15 金币（数值见 economy.gd :: TREASURE_COINS）
 func _spawn_treasure() -> void:
 	var val: int = Economy.TREASURE_COINS
 	var root := Node3D.new()
-	root.position = Vector3(0.0, 0.0, 0.0)
+	root.position = Vector3(0.0, 0.0, -2.6)
 	root.add_to_group("pickup")
 	root.set_meta("value", val)
 
@@ -763,6 +798,8 @@ func _spawn_rocks() -> void:
 			continue
 		if is_instance_valid(player) and p.distance_to(Vector2(player.position.x, player.position.z)) < 2.6:
 			continue
+		if _hits_room_prop(p, 0.75):
+			continue
 		var ok := true
 		for q in placed:
 			if p.distance_to(q) < 4.0:
@@ -826,6 +863,8 @@ func _pick_spawn_point(enemy_radius: float) -> Vector2:
 		var p := _random_arena_point(enemy_radius + 0.75)
 		if p.distance_to(Vector2(player.position.x, player.position.z)) < 6.0:
 			continue
+		if _hits_room_prop(p, enemy_radius + 0.35):
+			continue
 		var ok := true
 		for rock in obstacles.get_children():
 			if p.distance_to(Vector2(rock.position.x, rock.position.z)) < 2.0 + enemy_radius:
@@ -843,15 +882,47 @@ func _pick_spawn_point(enemy_radius: float) -> Vector2:
 	return _random_arena_point(enemy_radius + 0.75)
 
 
+## 地图上的随机点（在场地矩形 + 相机可见梯形内；近景两侧会收窄，不会刷到屏幕外）
 func _random_arena_point(margin: float) -> Vector2:
-	return Vector2(
-		randf_range(ARENA.position.x + margin, ARENA.end.x - margin),
-		randf_range(ARENA.position.y + margin, ARENA.end.y - margin)
-	)
+	var z_lo: float = ARENA.position.y + margin
+	var z_hi: float = minf(ARENA.end.y - margin, 8.6)
+	if z_hi < z_lo:
+		z_hi = z_lo
+	var z: float = randf_range(z_lo, z_hi)
+	var half: float = minf(ARENA.end.x - margin, _visible_half_width(z) - margin - 0.25)
+	half = maxf(half, 0.0)
+	var x: float = randf_range(-half, half)
+	return Vector2(x, z)
 
 
+## 相机在高度 0 的地面上、深度 z 处能看到的半宽（米）——用来把角色钳制在可见区域里
+func _visible_half_width(z: float) -> float:
+	var pitch: float = absf(deg_to_rad(camera.rotation_degrees.x))
+	var fwd_y: float = -sin(pitch)
+	var fwd_z: float = -cos(pitch)
+	var depth: float = (0.0 - _cam_base.y) * fwd_y + (z - _cam_base.z) * fwd_z
+	depth = maxf(depth, 0.5)
+	var half_h: float = tan(deg_to_rad(camera.fov * 0.5)) * depth
+	return half_h * (VIEW_W / VIEW_H)
+
+
+## 钳制到可见场地（梯形：越靠近屏幕下方，可见宽度越窄）
 func _clamp_xz(p: Vector3) -> Vector3:
-	return Vector3(clampf(p.x, -13.2, 13.2), 0.0, clampf(p.z, -6.8, 6.8))
+	var z: float = clampf(p.z, ARENA.position.y + 0.7, ARENA.end.y - 0.7)
+	var hw: float = minf(ARENA.end.x - 0.7, _visible_half_width(z) - 0.75)
+	hw = maxf(hw, 0.0)
+	return Vector3(clampf(p.x, -hw, hw), 0.0, z)
+
+
+## 随机点是否撞到 RoomProps 布景（柱子/火盆/宝箱/摊位/巨门）
+func _hits_room_prop(p: Vector2, pad: float) -> bool:
+	if _props == null:
+		return false
+	for o in _props.obstacle_points():
+		var op: Vector2 = o["pos"]
+		if p.distance_to(op) < float(o["radius"]) + pad:
+			return true
+	return false
 
 
 # ================================================================ 玩家攻击 → 生成判定与特效

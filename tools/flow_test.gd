@@ -371,9 +371,9 @@ func _run() -> void:
 	var tcell: Vector2i = _find_cell(main.dungeon, "treasure")
 	main._enter_room(tcell, "N")   # 从门进来站在门内侧，不会一进门就踩到中央的结晶
 	await _wait(3)
-	_check(get_nodes_in_group("pickup").size() == 1, "宝箱房中央生成了 1 个余烬结晶")
+	_check(get_nodes_in_group("pickup").size() == 1, "宝箱立牌前生成了 1 个余烬结晶")
 	var c0: int = main.coins
-	p.position = Vector3(0.0, 0.0, 0.6)
+	p.position = Vector3(0.0, 0.0, -1.8)
 	await _wait(4)
 	_check(main.coins == c0 + _with_mult(p, 15), "靠近拾取后金币 +15（%d → %d）" % [c0, main.coins])
 	_check(get_nodes_in_group("pickup").size() == 0, "拾取后结晶消失")

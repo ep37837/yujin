@@ -173,7 +173,7 @@ func _run() -> void:
 	await _wait(3)
 	_check(get_nodes_in_group("pickup").size() == 1, "宝箱房有 1 个余烬结晶")
 	var c_t: int = main.coins
-	p.position = Vector3(0.0, 0.0, 0.6)
+	p.position = Vector3(0.0, 0.0, -1.8)
 	await _wait(5)
 	_check(main.coins == c_t + Economy.TREASURE_COINS and int(main.coin_sources["treasure"]) == Economy.TREASURE_COINS, "拾取余烬结晶 +%d 金币并记入「宝箱」" % Economy.TREASURE_COINS)
 
