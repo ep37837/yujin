@@ -87,6 +87,11 @@ const DOOR_ENTER_POS := {
 	"E": Vector3(-12.0, 0.0, 0.0),
 }
 const DOOR_TRIGGER_DIST := 1.25   # 清空房间后，走到离门多近就切换房间
+
+# ---------- 房间之间的 3D 回廊（不再直接传送：走出门 → 沿主题回廊自动走到尽头 → 进入下一间房） ----------
+const CORRIDOR_START := Vector3(0.0, 0.0, 6.2)     # 进入回廊时主角站位（靠近入口）
+const CORRIDOR_END_Z := -6.6                       # 走到这条线就进入下一间房
+const CORRIDOR_WALK_SPEED := 6.6                   # 回廊里自动前进速度（米/秒，约 2 秒走完）
 const PICKUP_DIST := 1.2          # 宝箱结晶 / 商店商品的交互距离
 
 # 镜头轻微跟随主角，让近景布景相对 2D 底图产生视差（底图挂在相机上保持全屏不动）
@@ -104,6 +109,9 @@ var dungeon = null                # Dungeon（dungeon.gd）
 var current_cell: Vector2i = Vector2i.ZERO
 var _room_root: Node3D = null     # 当前房间里的门、宝箱结晶、商店商品
 var _doors: Dictionary = {}       # 方向名 -> {"sprite", "label", "mat"}
+var _corridor_active: bool = false   # 是否正在走廊里（房间布景被回廊替换）
+var _corridor_dir: String = ""          # 从哪扇门出去（进下一间房时决定站位）
+var _corridor_next: Vector2i = Vector2i.ZERO  # 走廊尽头要进的房间
 var _shop_msg_cd: float = 0.0
 
 var _enemies_alive: int = 0
@@ -305,7 +313,7 @@ func _process(delta: float) -> void:
 	_shop_msg_cd = maxf(_shop_msg_cd - delta, 0.0)
 	# 镜头轻微跟随主角（底图挂在相机上不动，3D 立牌会随距离产生前后视差）
 	var follow_target := Vector3.ZERO
-	if state == State.PLAYING and is_instance_valid(player) and player.alive:
+	if state == State.PLAYING and is_instance_valid(player) and player.alive and not _corridor_active:
 		var nx: float = clampf(player.position.x / 15.5, -1.0, 1.0)
 		var nz: float = clampf(player.position.z / 8.0, -1.0, 1.0)
 		follow_target = Vector3(nx * CAM_FOLLOW_X, 0.0, nz * CAM_FOLLOW_Z)
@@ -326,19 +334,24 @@ func _physics_process(_delta: float) -> void:
 		return
 	if not is_instance_valid(player) or not player.alive:
 		return
+	# 0) 走廊中：主角自动向前走，走到尽头才真正进入下一间房
+	if _corridor_active:
+		if player.position.z <= CORRIDOR_END_Z:
+			_finish_corridor()
+		return
 	var room: Dictionary = dungeon.room_at(current_cell)
 	if room.is_empty():
 		return
 	var cleared: bool = room.get("cleared", true)
 
-	# 1) 门：房间已清空（或本来就没有怪）才能通行
+	# 1) 门：房间已清空（或本来就没有怪）才能通行 → 先进入主题回廊，而不是直接传送到下一间
 	if cleared:
 		for dir in _doors.keys():
 			var dp: Vector3 = DOOR_POS[dir]
 			if Vector2(player.position.x - dp.x, player.position.z - dp.z).length() < DOOR_TRIGGER_DIST:
 				var next_cell: Vector2i = current_cell + Dungeon.DIRS[dir]
 				if dungeon.rooms.has(next_cell):
-					_enter_room(next_cell, dir)
+					_start_corridor(dir, next_cell)
 					return
 
 	# 2) 宝箱结晶 / 商店商品
@@ -361,6 +374,7 @@ func _physics_process(_delta: float) -> void:
 
 ## 回到「开局五选一」：清空场上所有东西，显示武器选择面板
 func _show_weapon_select() -> void:
+	_cancel_corridor()
 	_free_player()
 	_clear_children(enemies_root)
 	_clear_children(obstacles)
@@ -459,6 +473,7 @@ func start_run(weapon_id: String = "sword") -> void:
 
 ## 生成当前 floor_num 这一「小层」的房间地图，并进入起点房
 func _build_floor() -> void:
+	_cancel_corridor()
 	var theme: Dictionary = WorldData.theme_of(floor_num)
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -482,6 +497,9 @@ func _build_floor() -> void:
 func _enter_room(cell: Vector2i, from_dir: String) -> void:
 	if not dungeon.rooms.has(cell):
 		return
+	if _corridor_active:
+		_cancel_corridor()
+	_room_root.visible = true
 	current_cell = cell
 	var room: Dictionary = dungeon.room_at(cell)
 	room["visited"] = true
@@ -529,6 +547,50 @@ func _enter_room(cell: Vector2i, from_dir: String) -> void:
 			_spawn_boss(theme)
 	_update_doors()
 	hud.set_map(dungeon, current_cell)
+
+
+# ================================================================ 房间之间的主题回廊
+
+## 走出门：隐藏当前房间（门/宝箱/商品），把布景换成当前大层的 3D 回廊，主角自动沿走廊向前走。
+func _start_corridor(dir: String, next_cell: Vector2i) -> void:
+	if _corridor_active or not is_instance_valid(player):
+		return
+	_corridor_active = true
+	_corridor_dir = dir
+	_corridor_next = next_cell
+	var theme: Dictionary = WorldData.theme_of(floor_num)
+	_room_root.visible = false
+	_props.build_corridor(String(theme["id"]))
+	player.position = CORRIDOR_START
+	player.velocity = Vector3.ZERO
+	player.set_auto_walk(true, Vector3(0.0, 0.0, -1.0), CORRIDOR_WALK_SPEED)
+	_cam_follow = Vector3.ZERO
+	hud.set_enemies(0)
+	hud.set_prompt("穿过%s回廊 · 前往下一间房…" % String(theme["name"]))
+
+
+## 走到回廊尽头：关闭自动行走，再按原来的过门规则进入下一间房（从这扇门进来，站在对面门内侧）
+func _finish_corridor() -> void:
+	if not _corridor_active:
+		return
+	_corridor_active = false
+	var nxt: Vector2i = _corridor_next
+	var dir: String = _corridor_dir
+	_corridor_next = Vector2i.ZERO
+	_corridor_dir = ""
+	if is_instance_valid(player):
+		player.set_auto_walk(false)
+	_enter_room(nxt, dir)
+
+
+## 复位走廊状态（回到选武器 / 重开 / 中途直接调 _enter_room 时保险用）
+func _cancel_corridor() -> void:
+	if _corridor_active:
+		_corridor_active = false
+		if is_instance_valid(player):
+			player.set_auto_walk(false)
+	_corridor_next = Vector2i.ZERO
+	_corridor_dir = ""
 
 
 ## 门的真实 3D 位置：开在房间北墙 / 东西墙的 wall_doorway 门洞里（南门没有墙，立在 DOOR_POS 上）

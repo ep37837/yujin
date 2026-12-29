@@ -53,6 +53,15 @@ func _fx_labels(main) -> int:
 	return n
 
 
+## 走进门之后会先进入主题回廊自动前进（约 2 秒 / 120+ 物理帧），等到真正进了下一间房再断言
+func _ride_corridor(main, max_frames: int = 400) -> int:
+	var n := 0
+	while main._corridor_active and n < max_frames:
+		await physics_frame
+		n += 1
+	return n
+
+
 func _find_cell(dungeon, type_name: String) -> Vector2i:
 	for c in dungeon.rooms.keys():
 		if dungeon.rooms[c]["type"] == type_name:
@@ -275,7 +284,18 @@ func _run() -> void:
 	var door_pos: Vector3 = main.DOOR_POS[first_dir]
 	p.position = door_pos
 	await _wait(4)
-	_check(main.current_cell == first_target, "从 %s 门出去，进入了相邻房间 %s" % [first_dir, str(first_target)])
+	_check(main._corridor_active, "走到 %s 门边先进入主题回廊（不是直接传送）" % first_dir)
+	_check(main._props.feature == "corridor" and main._props.prop_count >= 10, "回廊里摆出了 3D 布景（%s，%d 件）" % [main._props.feature, main._props.prop_count])
+	_check(not main._room_root.visible, "回廊期间原房间的门/宝箱/商品被隐藏")
+	_check(p.auto_walk and p.position.z > main.CORRIDOR_END_Z, "主角在回廊里自动向前走（z=%.2f）" % p.position.z)
+	_check(main.hud._prompt_label.text.find("回廊") >= 0 if main.hud.get("_prompt_label") != null else true, "HUD 提示正在穿过回廊")
+	_check(main.current_cell == main.dungeon.start_cell, "回廊走完之前仍算在原房间（不会提前切房）")
+	var corr_frames: int = await _ride_corridor(main)
+	_check(not main._corridor_active and corr_frames >= 40 and corr_frames <= 400, "沿回廊走到尽头后结束过渡（%d 物理帧）" % corr_frames)
+	_check(not p.auto_walk, "进入新房间后恢复玩家手动操作")
+	_check(main._props.feature != "corridor" and main._props.visible, "进入新房间后回廊布景换回房间布景（%s）" % main._props.feature)
+	_check(main._room_root.visible, "进入新房间后门/房间物件重新显示")
+	_check(main.current_cell == first_target, "从 %s 门出去，经回廊进入了相邻房间 %s" % [first_dir, str(first_target)])
 	_check(main.dungeon.rooms[first_target]["visited"] == true, "新房间被标记为已去过")
 	var enter_pos: Vector3 = main.DOOR_ENTER_POS[first_dir]
 	_check(Vector2(p.position.x - enter_pos.x, p.position.z - enter_pos.z).length() < 0.6, "玩家出现在新房间对应那扇门的内侧（%s）" % str(enter_pos))
@@ -343,7 +363,9 @@ func _run() -> void:
 	var bnext: Vector2i = main.current_cell + main.dungeon.DIRS[bdir]
 	p.position = main.DOOR_POS[bdir]
 	await _wait(4)
-	_check(main.current_cell == bnext, "清空后走到门边成功切到相邻房间")
+	_check(main._corridor_active, "清空后走到门边先进入回廊")
+	await _ride_corridor(main)
+	_check(main.current_cell == bnext, "清空后走到门边经回廊成功切到相邻房间")
 
 	# ============================================================ 6) 小地图显示已去过房间
 	print("6) 小地图：显示已去过的房间与相邻未探索房间")

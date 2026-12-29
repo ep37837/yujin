@@ -275,6 +275,24 @@ func _run() -> void:
 	_check(rp.get_child_count() == 0 and rp.obstacle_points().is_empty() and rp.feature == "", "clear_props 清空所有 3D 节点与避让点")
 	rp.apply("elf", "battle", false, [])
 	_check(rp.theme_id == "elf" and rp.prop_count > 10, "精灵之森层也能用同一套 3D 模块换配色搭出战斗房")
+
+	# ---------- 5b) 房间之间的主题回廊（5 大层各搭一条 3D 走廊） ----------
+	print("5b) 主题回廊（房间 → 回廊 → 下一间）")
+	var corr_counts: Array = []
+	for tid in ["kingdom", "elf", "dwarf", "witch", "demon"]:
+		rp.build_corridor(tid)
+		var meshes: int = rp._all_meshes(rp).size()
+		corr_counts.append(rp.prop_count)
+		_check(rp.feature == "corridor" and rp.room_type == "corridor" and rp.theme_id == tid, "%s 回廊布景按主题重建（feature=corridor）" % tid)
+		_check(rp.prop_count >= 10 and meshes >= 60, "%s 回廊生成足量 3D 模块件（%d 件 / %d 个网格）" % [tid, rp.prop_count, meshes])
+		_check(rp.obstacle_points().is_empty(), "%s 回廊不登记避让点（走廊里只有自动前进）" % tid)
+		var has_exit_frame := false
+		for c in rp._root.get_children():
+			if c is MeshInstance3D and absf((c as Node3D).position.z - (-rp.CORRIDOR_END_Z + 0.44)) < 0.01:
+				has_exit_frame = true
+		_check(has_exit_frame, "%s 回廊出口端有金色门框 + 门洞" % tid)
+	rp.clear_props()
+	_check(rp.get_child_count() == 0 and rp.feature == "" and rp.prop_count == 0, "回廊布景也能被 clear_props 完整清空")
 	rp.queue_free()
 
 	# ---------- 6) 黑甲 BOSS 独立构建 & 小怪着色 ----------

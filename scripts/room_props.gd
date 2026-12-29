@@ -111,6 +111,178 @@ func apply(theme_id_: String, room_type_: String, has_north: bool = false, doors
 	_set_room_lighting()
 
 
+
+## ================================================================ 主题回廊（房间之间的过渡走廊）
+## 房间清空后走出门 → 先进入这条 7.6m 宽、约 19m 长的真 3D 走廊（同一套舞台坐标，替换掉房间布景），
+## 主角自动向前走，走到尽头才进下一间房。走廊的地面 / 侧墙 / 柱 / 火把 / 战旗 / 摆件全部按当前大层主题换：
+##   王国=蓝灰石墙 + 红金地毯 + 盾徽旗；精灵=苔土 + 藤蔓砖 + 敞窗拱墙；
+##   矮人=暖石 + 木桶酒桶 + 圆窗；女巫=紫石 + 烛台 + 铁栏窗；魔王=裂墙残垣 + 暗红毯 + 断剑。
+const CORRIDOR_HALF_W := 3.8      # 走廊内净宽的一半（净宽 7.6m）
+const CORRIDOR_WALL_X := 4.2      # 两侧墙中心线
+const CORRIDOR_END_Z := 9.75      # 两端横墙位置（入口 +Z / 出口 -Z）
+const CORRIDOR_Z_MIN := -9.95
+const CORRIDOR_Z_MAX := 9.95
+
+func build_corridor(theme_id_: String) -> void:
+	clear_props()
+	theme_id = theme_id_
+	room_type = "corridor"
+	feature = "corridor"
+	_theme = THEME_STYLE.get(theme_id_, THEME_STYLE["kingdom"])
+	_room_tint = Color.WHITE
+	_root = Node3D.new()
+	_root.name = "Corridor"
+	add_child(_root)
+	_build_corridor()
+	_set_corridor_lighting()
+
+
+func _build_corridor() -> void:
+	var wtint: Color = _theme["stone"]
+	var ftint: Color = _theme["floor"]
+	var wood: Color = _theme["wood"]
+	var gold: Color = _theme["gold"]
+	var accent: Color = _theme["accent"]
+	var bn: String = String(_theme["banner"])
+	var bn2: String = String(_theme["banner2"])
+	var wsc := Vector3(1.0, WALL_Y * 1.06, 1.0)
+
+	# 外部暗色底板（走廊之外不留引擎空背景）
+	_box(Vector3(96.0, 0.2, 70.0), Vector3(0.0, -0.26, -8.0), _theme["outer"], null, Vector3.ZERO, {"ink": 0.0, "no_shadow": true})
+
+	# 地板：2 列 × 6 行 4m 地砖（覆盖 x -4..4，z -14..10）
+	var base_model := "floor_tile_large"
+	if theme_id == "elf":
+		base_model = "floor_dirt_large"
+	for c in 2:
+		for r in 6:
+			var rot: float = float((c * 3 + r * 5) % 4) * PI * 0.5
+			_place(base_model, Vector3(-2.0 + 4.0 * c, -0.05, -12.0 + 4.0 * r), rot, Vector3.ONE, ftint, {"ink": 0.7, "shade": 0.62, "no_count": true})
+
+	# 回廊两侧的暗色遗迹：把外围纯黑填成「废墟里的通道」，同时把走廊衬得更深
+	var ruin_cols: Array = [[8.0, 0.44], [12.0, 0.34], [16.0, 0.25]]
+	for side in [-1.0, 1.0]:
+		for i in 5:
+			var rz: float = -8.0 + 4.0 * i
+			var rot2: float = float((i * 2 + (1 if side > 0.0 else 0)) % 4) * PI * 0.5
+			for rc in ruin_cols:
+				var rx: float = float(rc[0]) * side
+				var bright: float = float(rc[1])
+				_place(base_model, Vector3(rx, -0.13, rz), rot2, Vector3.ONE, ftint * Color(bright, bright, bright * 1.12), {"ink": 0.88, "shade": 0.72, "no_count": true})
+			var ruin_models: Array = ["wall_broken", "wall_cracked", "wall_pillar", "wall_broken", "wall_cracked"]
+			var rry: float = PI * 0.5 * (-side)
+			_place(String(ruin_models[i]), Vector3(side * 8.05, -0.14, rz), rry, Vector3(1.0, WALL_Y * 1.20, 1.0), wtint * Color(0.56, 0.56, 0.66), {"ink": 0.96, "shade": 0.82, "no_count": true})
+		_place("pillar", Vector3(side * 12.0, -0.15, -6.0), 0.0, Vector3(1.25, 1.3, 1.25), wtint * Color(0.46, 0.46, 0.56), {"ink": 0.96, "no_count": true})
+		_place("pillar", Vector3(side * 12.0, -0.15, 2.0), 0.0, Vector3(1.25, 1.3, 1.25), wtint * Color(0.46, 0.46, 0.56), {"ink": 0.96, "no_count": true})
+		_place("rubble_large", Vector3(side * 11.6, -0.15, 6.6), 0.3 * side, Vector3(1.05, 1.05, 1.05), wtint * Color(0.44, 0.44, 0.54), {"ink": 0.96, "no_count": true})
+		_place("rubble_half", Vector3(side * 6.0, -0.13, 1.2), -0.4 * side, Vector3(0.9, 0.9, 0.9), wtint * Color(0.46, 0.46, 0.56), {"ink": 0.96, "no_count": true})
+		_place("rubble_half", Vector3(side * 6.2, -0.13, -4.6), 0.5 * side, Vector3(0.9, 0.9, 0.9), wtint * Color(0.46, 0.46, 0.56), {"ink": 0.96, "no_count": true})
+		_place("pillar", Vector3(side * 16.2, -0.15, 5.8), 0.0, Vector3(1.1, 1.25, 1.1), wtint * Color(0.34, 0.34, 0.42), {"ink": 0.96, "no_count": true})
+		_place("rubble_large", Vector3(side * 15.8, -0.15, -3.0), -0.25 * side, Vector3(1.0, 1.0, 1.0), wtint * Color(0.34, 0.34, 0.42), {"ink": 0.96, "no_count": true})
+
+	# 中央长毯 + 金色滚边（颜色跟大层主题走）
+	var carpet: Color = accent.darkened(0.22)
+	var edge: Color = gold * 0.72
+	_box(Vector3(2.05, 0.03, 16.6), Vector3(0.0, 0.018, 0.0), carpet, null, Vector3.ZERO, {"ink": 0.5, "no_shadow": true})
+	_box(Vector3(0.12, 0.036, 16.6), Vector3(-1.04, 0.019, 0.0), edge, null, Vector3.ZERO, {"ink": 0.4, "no_shadow": true})
+	_box(Vector3(0.12, 0.036, 16.6), Vector3(1.04, 0.019, 0.0), edge, null, Vector3.ZERO, {"ink": 0.4, "no_shadow": true})
+	_box(Vector3(1.4, 0.036, 0.12), Vector3(0.0, 0.019, 8.34), edge, null, Vector3.ZERO, {"ink": 0.4, "no_shadow": true})
+	_box(Vector3(1.4, 0.036, 0.12), Vector3(0.0, 0.019, -8.34), edge, null, Vector3.ZERO, {"ink": 0.4, "no_shadow": true})
+
+	# 两侧墙（每侧 5 段，4m 一段，z = -8..8），中段用带柱/窗/破墙的变体做出主题差异
+	var side_models: Array = ["wall", "wall_pillar", "wall_arched", "wall_pillar", "wall"]
+	match theme_id:
+		"elf":
+			side_models = ["wall_archedwindow_open", "wall_pillar", "wall_archedwindow_open", "wall_pillar", "wall_archedwindow_open"]
+		"dwarf":
+			side_models = ["wall", "wall_pillar", "wall_window_closed", "wall_pillar", "wall"]
+		"witch":
+			side_models = ["wall_archedwindow_gated", "wall_pillar", "wall_archedwindow_gated", "wall_pillar", "wall_archedwindow_gated"]
+		"demon":
+			side_models = ["wall_cracked", "wall_pillar", "wall_broken", "wall_pillar", "wall_cracked"]
+	for side in [-1.0, 1.0]:
+		var ry: float = PI * 0.5 * (-side)   # 左侧 +90°，右侧 -90°，墙面朝走廊内
+		for i in 5:
+			var model: String = side_models[i]
+			_place(model, Vector3(side * CORRIDOR_WALL_X, 0.0, -8.0 + 4.0 * i), ry, wsc, wtint, {"ink": 0.86, "no_count": true})
+
+	# 两端横墙（入口 +Z 一排、出口 -Z 一排）：3 段，中央是门洞，两侧按主题用拱墙/窗
+	var end_side_model := "wall_arched"
+	if theme_id == "elf":
+		end_side_model = "wall_archedwindow_open"
+	elif theme_id == "demon":
+		end_side_model = "wall_cracked"
+	# 出口端横墙（-Z，面朝 +Z，rot 0）
+	_place(end_side_model, Vector3(-4.0, 0.0, -CORRIDOR_END_Z), 0.0, wsc, wtint, {"ink": 0.86, "no_count": true})
+	_place("wall_doorway", Vector3(0.0, 0.0, -CORRIDOR_END_Z), 0.0, wsc, wtint, {"ink": 0.86, "no_count": true})
+	_place(end_side_model, Vector3(4.0, 0.0, -CORRIDOR_END_Z), 0.0, wsc, wtint, {"ink": 0.86, "no_count": true})
+	# 入口端横墙（+Z，面朝 -Z，rot PI）
+	_place(end_side_model, Vector3(-4.0, 0.0, CORRIDOR_END_Z), PI, wsc, wtint, {"ink": 0.86, "no_count": true})
+	_place("wall_doorway", Vector3(0.0, 0.0, CORRIDOR_END_Z), PI, wsc, wtint, {"ink": 0.86, "no_count": true})
+	_place(end_side_model, Vector3(4.0, 0.0, CORRIDOR_END_Z), PI, wsc, wtint, {"ink": 0.86, "no_count": true})
+
+	# 出口门框：两根金柱 + 门楣，标出「这里是出口」
+	var frame_col: Color = gold * 0.86
+	_box(Vector3(0.18, 3.0, 0.18), Vector3(-1.32, 1.5, -CORRIDOR_END_Z + 0.44), frame_col, null, Vector3.ZERO, {"ink": 0.72})
+	_box(Vector3(0.18, 3.0, 0.18), Vector3(1.32, 1.5, -CORRIDOR_END_Z + 0.44), frame_col, null, Vector3.ZERO, {"ink": 0.72})
+	_box(Vector3(2.86, 0.2, 0.2), Vector3(0.0, 3.06, -CORRIDOR_END_Z + 0.44), frame_col, null, Vector3.ZERO, {"ink": 0.72})
+	# 入口门框：同样两根石柱（暗示来时的路）
+	_box(Vector3(0.18, 3.0, 0.18), Vector3(-1.32, 1.5, CORRIDOR_END_Z - 0.44), wtint * 0.9, null, Vector3.ZERO, {"ink": 0.78})
+	_box(Vector3(0.18, 3.0, 0.18), Vector3(1.32, 1.5, CORRIDOR_END_Z - 0.44), wtint * 0.9, null, Vector3.ZERO, {"ink": 0.78})
+	_box(Vector3(2.86, 0.2, 0.2), Vector3(0.0, 3.06, CORRIDOR_END_Z - 0.44), wtint * 0.9, null, Vector3.ZERO, {"ink": 0.78})
+
+	# 壁挂火把：两侧交错，z = -4.6 / 0 / 4.6
+	var torch_z: Array = [-4.6, 0.0, 4.6]
+	for tz in torch_z:
+		_wall_torch(Vector3(-CORRIDOR_WALL_X + 0.5, 2.6, float(tz)), PI * 0.5, 1.15, 2.0, 9.5)
+		_wall_torch(Vector3(CORRIDOR_WALL_X - 0.5, 2.6, float(tz)), -PI * 0.5, 1.15, 2.0, 9.5)
+
+	# 柱 + 战旗：柱在 z=±5.3，旗在 z=±7.6
+	var pillar_model := "pillar_decorated"
+	if theme_id == "elf" or theme_id == "witch":
+		pillar_model = "pillar"
+	for side in [-1.0, 1.0]:
+		_place(pillar_model, Vector3(side * 2.92, 0.0, 5.3), 0.0, Vector3(1.0, 1.08, 1.0), wtint, {"ink": 0.88})
+		_place("pillar", Vector3(side * 2.92, 0.0, -5.3), 0.0, Vector3(1.0, 1.08, 1.0), wtint, {"ink": 0.88})
+		var brot: float = PI * 0.5 * (-side)
+		_place(bn, Vector3(side * (CORRIDOR_WALL_X - 0.5), 0.55, 7.6), brot, Vector3(0.92, 0.92, 1.0), Color.WHITE, {"ink": 0.85, "no_count": true})
+		_place(bn2, Vector3(side * (CORRIDOR_WALL_X - 0.5), 0.55, -7.6), brot, Vector3(0.92, 0.92, 1.0), Color.WHITE, {"ink": 0.85, "no_count": true})
+
+	# 主题摆件：每层走廊只属于这一层的标志物
+	match theme_id:
+		"kingdom":
+			_place("crates_stacked", Vector3(3.1, 0.0, 8.75), 0.22, Vector3(0.82, 0.82, 0.82), wood, {"ink": 0.86})
+			_place("barrel_large", Vector3(-3.1, 0.0, 8.75), 0.0, Vector3(0.86, 0.86, 0.86), wood, {"ink": 0.86})
+			_place("sword_shield_gold", Vector3(CORRIDOR_WALL_X - 0.5, 2.2, -5.3), -PI * 0.5, Vector3(0.72, 0.72, 0.72), _tint(Color.WHITE), {"ink": 0.85, "no_count": true})
+		"elf":
+			_place("floor_tile_small_weeds_A", Vector3(2.7, 0.0, 6.9), 0.2, Vector3(1.0, 1.0, 1.0), Color(1.0, 1.0, 0.9), {"ink": 0.76, "no_count": true})
+			_place("floor_tile_small_weeds_A", Vector3(-2.7, 0.0, -6.9), -0.3, Vector3(1.0, 1.0, 1.0), Color(1.0, 1.0, 0.9), {"ink": 0.76, "no_count": true})
+			_place("barrel_small", Vector3(3.1, 0.0, 8.75), 0.0, Vector3(0.92, 0.92, 0.92), wood, {"ink": 0.86})
+			_place("candle_triple", Vector3(-3.1, 0.0, 8.65), 0.0, Vector3(1.0, 1.0, 1.0), Color.WHITE, {"ink": 0.82})
+		"dwarf":
+			_place("keg", Vector3(3.05, 0.0, 8.7), 0.1, Vector3(0.95, 0.95, 0.95), wood, {"ink": 0.86})
+			_place("barrel_large", Vector3(-3.05, 0.0, 8.75), 0.0, Vector3(0.88, 0.88, 0.88), wood, {"ink": 0.86})
+			_place("crates_stacked", Vector3(3.05, 0.0, -8.6), -0.2, Vector3(0.8, 0.8, 0.8), wood, {"ink": 0.86})
+			_place("sword_shield_gold", Vector3(-(CORRIDOR_WALL_X - 0.5), 2.2, -5.3), PI * 0.5, Vector3(0.72, 0.72, 0.72), _tint(Color.WHITE), {"ink": 0.85, "no_count": true})
+		"witch":
+			_place("shelf_small_candles", Vector3(-3.35, 0.0, 8.5), PI * 0.5, Vector3(1.0, 1.0, 1.0), wood, {"ink": 0.85})
+			_place("shelf_large", Vector3(3.35, 0.0, -8.4), -PI * 0.5, Vector3(1.0, 1.0, 1.0), wood, {"ink": 0.85})
+			_place("candle_triple", Vector3(3.05, 0.0, 8.6), 0.0, Vector3(1.05, 1.05, 1.05), Color.WHITE, {"ink": 0.84})
+			_place("candle_triple", Vector3(-3.05, 0.0, -8.55), 0.0, Vector3(1.05, 1.05, 1.05), Color.WHITE, {"ink": 0.84})
+		"demon":
+			_place("rubble_large", Vector3(3.1, 0.0, 8.5), 0.18, Vector3(0.9, 0.9, 0.9), wtint * 0.86, {"ink": 0.88, "no_count": true})
+			_place("rubble_half", Vector3(-3.1, 0.0, 8.6), -0.25, Vector3(0.9, 0.9, 0.9), wtint * 0.86, {"ink": 0.88, "no_count": true})
+			_place("sword_shield_broken", Vector3(CORRIDOR_WALL_X - 0.5, 2.2, -5.3), -PI * 0.5, Vector3(0.74, 0.74, 0.74), _tint(Color.WHITE), {"ink": 0.86, "no_count": true})
+			_place("floor_tile_small_broken_A", Vector3(2.5, 0.0, 1.6), 0.4, Vector3(1.0, 1.0, 1.0), ftint, {"ink": 0.76, "no_count": true})
+
+
+func _set_corridor_lighting() -> void:
+	var col: Color = _theme["light"]
+	var fill: Color = col.lerp(Color(0.92, 0.93, 1.0), 0.5)
+	_add_light(Vector3(0.0, 6.2, 1.0), fill, 0.40, 15.0, false, 0.0)
+	_add_light(Vector3(0.0, 5.6, -7.2), fill, 0.34, 11.0, false, 0.0)
+
+
 func clear_props() -> void:
 	if _root != null and is_instance_valid(_root):
 		remove_child(_root)

@@ -110,11 +110,14 @@
   - **商店房**：木地板 + 红金地毯 + 带雨棚的杂货摊（四柱 + 条纹顶棚 + 「杂货铺」招牌）+ 灯笼暖光 + 两张展示桌；有北门时摊位右移让开通道。
   - **BOSS 房**：红金长毯 + 阶梯 + 北墙巨门（暗红补光）+ 大号战旗 + 断剑盾 + 4 个火盆 + 前柱。
 - **大层差异**：`THEME_STYLE` 为 5 大层各配一套石材/地板/木料/强调色/金色/火光/战旗与灯光颜色（王国蓝灰暗金 / 精灵苔藓绿 / 矮人暖铜 / 女巫蓝紫 / 魔王暗红黑曜），20 张实机拼图见上方总览。目前只做了通用配色与灯光差异，其余 4 大层的专属建筑模型待王国样板层验收后再逐层做差异化建模。
+- **房间之间的主题回廊（不再直接传送）**：房间清空后走到门边 → 先进入一条 7.6m 宽、约 19m 长的真 3D 回廊（`room_props.gd::build_corridor(theme_id)` 复用同一套舞台坐标重建布景，原房间的门/宝箱/商品暂时隐藏）；主角**自动沿红毯向前走**（`player.gd::set_auto_walk`，约 2 秒 / 6.6 m/s，期间不响应攻击与闪避），走到回廊尽头的金色门框处才 `_finish_corridor()` → `_enter_room(next_cell, dir)` 进入下一间房并恢复手动操作。HUD 提示「穿过××回廊 · 前往下一间房…」。
+  - 回廊按大层主题换装：地面（王国/矮人/女巫/魔王的石砖，精灵的苔土）、两侧 5 段墙 + 柱 + 6 支壁挂火把（主题火色）、中央长毯 + 金色滚边（主题强调色）、入口/出口各 3 段横墙与 `wall_doorway` 门洞、出口金色门框、4 面主题战旗，外加各层专属摆件（王国木桶木箱 + 金盾饰、精灵杂草丛 + 木桶烛台 + 敞窗拱墙、矮人酒桶木箱 + 圆窗、女巫烛台烛架 + 铁栏窗、魔王残垣碎石 + 断剑盾 + 裂墙）；回廊两侧再铺一层暗色遗迹（断墙 / 柱 / 碎石剪影）把外围填成「废墟里的通道」。
+  - 截图：`tools/corridor_gallery.gd`（开窗口，5 大层各进一次回廊截图到 `%TEMP%/ember_corridors/`，5/5 核对通过）；总览 `docs/screenshots/corridor_overview.jpg`（左→右：王国 / 精灵之森 / 矮人国 / 女巫谷 / 魔王城）。
 - **真 3D 门**：`main.gd::_build_doors()` 在 `_room_root` 下按 `_door_gate_pose()` 建 `Gate_<dir>`：7 根竖栅 + 3 道横梁 + 石质门柱/横梁。封锁时铁栅关闭并泛暗红光；清房后铁栅隐藏、地面光圈与文字变金。宝箱结晶抬高到宝箱顶上方（局部 y=3.05）。
 - **光照（`main.gd::_setup_stage()` 与 `tools/room_preview.gd` 同步）**：方向光 `(-50°, -32°)`、能量 1.18、暖白 `(1.0, 0.93, 0.84)`；WorldEnvironment 环境光 `(0.50, 0.56, 0.78)` × 0.44；暗角强度 0.34。
 - **3D 主角（`scripts/hero_model.gd`，`class_name HeroModel`）**：素体 `assets/models/hero2/male.glb` + 动作库 `anim1.glb / anim2.glb` 重定向到 `Body/Armature/Skeleton3D`，`assets/shaders/hero_model.gdshader` 做手绘分区着色（金发、猩红围巾 + 胸前绕巾 + 飘带、深蓝风衣下摆、腰带、靴、佩剑）；`player.gd` 已隐藏旧 `Sprite3D`，改为朝向转向 + Idle/Jog/攻击/特攻/翻滚/受击/死亡动画与无敌/受击/格挡状态着色。身高 `HERO_HEIGHT = 2.35m`。
 - **3D 大 BOSS「王国·堕落骑士」（`enemy.gd::_setup_fallen_knight()` + `HeroModel.build({"armor_mode": true, "full_helm": true})`）**：黑甲、双弯角红缨盔、红眼发光、尖刺肩甲、红徽胸甲、暗红披风与战裙、刻红铭文的巨剑；小怪仍是 `assets/models/enemies/*.glb`（Quaternius CC0 占位）+ `enemy_model.gdshader` 手绘描边。
-- **自检与截图**：`tools/art_test.gd`（无头 270 项：3D 素材/描边 shader/配色/冷启动/相机/主角配件与动画/5 层×4 房型/3D 门/堕落骑士/独立 RoomDiorama/史莱姆模型）；`tools/scene_gallery.gd`（开窗口，5 大层 × 4 房型逐个进房截图到 `%TEMP%/ember_scenes/`，20/20 核对通过）；`tools/screenshot.gd` 走完整流程出 17 张实机图，已同步 `docs/screenshots/`；`tools/room_preview.gd` 单独渲染四房型预览。
+- **自检与截图**：`tools/art_test.gd`（无头 291 项（含 5 大层回廊建模断言）：3D 素材/描边 shader/配色/冷启动/相机/主角配件与动画/5 层×4 房型/3D 门/堕落骑士/独立 RoomDiorama/史莱姆模型）；`tools/scene_gallery.gd`（开窗口，5 大层 × 4 房型逐个进房截图到 `%TEMP%/ember_scenes/`，20/20 核对通过）；`tools/screenshot.gd` 走完整流程出 17 张实机图，已同步 `docs/screenshots/`；`tools/room_preview.gd` 单独渲染四房型预览。
 
 ### 存档、主菜单与局外营地（E 部分）
 
@@ -303,15 +306,16 @@
 ├── assets/models/enemies/ # 怪物 3D 模型（暂定占位）：slime/bat/mage/brute/boss.glb + model_fit.json（尺寸标定）+ README.txt（来源与替换说明）
 ├── assets/shaders/        # enemy_model.gdshader（怪物手绘化着色：墨边+两阶明暗）+ handdrawn_backdrop.gdshader（底图 1:1+锐化）+ handdrawn_prop.gdshader（手绘立牌广告牌+色阶/纸纹）+ vignette.gdshader（屏幕暗角）
 ├── tools/                 # 开发自检脚本与美术工具
-│   ├── flow_test.gd       # 无头流程自检（局内流程 + 海克斯，137 项断言）
+│   ├── flow_test.gd       # 无头流程自检（局内流程 + 海克斯 + 过门回廊过渡，148 项断言）
 │   ├── meta_test.gd       # 无头 E 部分自检（存档 / 主菜单 / 局外五层 / NPC / 商店 / 暂停，102 项断言）
 │   ├── economy_test.gd    # 无头 F 部分自检（金币来源与消费、首通只发一次、倍率、明细、入账、局外消费守恒，73 项断言）
 │   ├── art_test.gd        # 无头美术自检（20 张母版 + 25 张透明立牌素材 / 房型映射 / 5 套配色 / 底图 1:1+锐化 shader / 36×19 大房间与相机 / 可见梯形钳制 / 镜头视差 / 左右门完整在屏幕内 / 逐大层逐房型底图与立牌 / 尺寸比例 / 北门避让 / 缺图回退，472 项断言）
 │   ├── screenshot.gd      # 自动跑一段并截图到系统临时目录（17 张）
 │   ├── scene_gallery.gd   # 5 大层 × 4 房型逐个进房截图到系统临时目录 ember_scenes/（需开窗口，附 20/20 核对）
+│   ├── corridor_gallery.gd # 5 大层回廊截图到系统临时目录 ember_corridors/（需开窗口，附 5/5 核对）
 │   ├── model_fit.gd       # 怪物模型尺寸标定：正交渲染 glb 扫描像素包围盒 → 写 model_fit.json（需开窗口）
 │   └── model_showcase.gd  # 五种怪物并排展示截图 → docs/screenshots/model_showcase.png（需开窗口）
-└── docs/screenshots/      # 本项目自带截图（含 scene_overview.jpg：5 大层 × 4 房型局内实机总览）
+└── docs/screenshots/      # 本项目自带截图（scene_overview.jpg：5 大层 × 4 房型局内实机总览；corridor_overview.jpg：5 大层主题回廊总览）
 ```
 
 ## 坐标与单位约定
@@ -425,7 +429,7 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 & $exe --path . -s res://tools/model_showcase.gd
 ```
 
-目前四套无头自检全部通过：`flow_test.gd` 137 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 270 项，共 **582 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对通过（其截图拼成 `docs/screenshots/scene_overview.jpg`）。
+目前四套无头自检全部通过：`flow_test.gd` 148 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 291 项，共 **614 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对通过（其截图拼成 `docs/screenshots/scene_overview.jpg`）。
 
 ## 后续路线建议
 

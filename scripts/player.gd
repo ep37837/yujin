@@ -78,6 +78,11 @@ var _death_tween: Tween = null
 #[调试/测试用] 设置后忽略鼠标瞄准，直接使用该方向
 var debug_aim: Variant = null
 
+# ---------- 走廊自动行走（房间之间走回廊时由 main.gd 打开：忽略玩家输入，沿走廊直线前进） ----------
+var auto_walk: bool = false
+var _auto_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
+var _auto_speed: float = 6.4
+
 @onready var sprite: Sprite3D = $Sprite
 @onready var shadow: MeshInstance3D = $Shadow
 const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
@@ -100,6 +105,16 @@ func _ready() -> void:
 	if weapon.is_empty():
 		equip_weapon("sword")
 	hp_changed.emit(hp, max_hp)
+
+
+## 开关走廊自动行走：打开后忽略移动/攻击/闪避输入，沿 dir 以 speed 米/秒直线前进（朝向与跑步动画照常）
+func set_auto_walk(on: bool, dir: Vector3 = Vector3(0.0, 0.0, -1.0), speed: float = 6.4) -> void:
+	auto_walk = on
+	if on:
+		_auto_dir = Vector3(dir.x, 0.0, dir.z).normalized()
+		_auto_speed = speed
+		is_guarding = false
+		_dash_left = 0.0
 
 
 ## 装配武器：把武器数据表里的基础数值写进玩家属性（开新一局 / 换武器时调用）
@@ -190,12 +205,14 @@ func _physics_process(delta: float) -> void:
 
 	var iv := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var dir := Vector3(iv.x, 0.0, iv.y)
+	if auto_walk:
+		dir = _auto_dir
 
 	# ---------- 防御（按住） ----------
-	is_guarding = Input.is_action_pressed("guard") and _dash_left <= 0.0
+	is_guarding = (not auto_walk) and Input.is_action_pressed("guard") and _dash_left <= 0.0
 
 	# ---------- 闪避 ----------
-	if Input.is_action_just_pressed("dash") and _dash_cd <= 0.0:
+	if (not auto_walk) and Input.is_action_just_pressed("dash") and _dash_cd <= 0.0:
 		_dash_dir = dir.normalized() if dir.length() > 0.1 else _facing
 		_dash_left = DASH_TIME
 		_dash_cd = dash_cooldown_max
@@ -207,6 +224,8 @@ func _physics_process(delta: float) -> void:
 	if _dash_left > 0.0:
 		_dash_left = maxf(_dash_left - delta, 0.0)
 		velocity = _dash_dir * DASH_SPEED
+	elif auto_walk:
+		velocity = dir * _auto_speed
 	else:
 		velocity = dir * move_speed * (GUARD_SLOW if is_guarding else 1.0)
 	velocity.y = 0.0
@@ -236,7 +255,9 @@ func _physics_process(delta: float) -> void:
 		_hero_mode = mode
 		hero.set_state(mode)
 
-	# ---------- 攻击输入 ----------
+	# ---------- 攻击输入（走廊自动行走时不响应） ----------
+	if auto_walk:
+		return
 	if Input.is_action_just_pressed("ultimate") and energy >= MAX_ENERGY:
 		_do_ultimate()
 	if Input.is_action_just_pressed("special_attack") and _special_cd <= 0.0 and _dash_left <= 0.0:
