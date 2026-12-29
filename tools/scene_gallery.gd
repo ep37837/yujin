@@ -8,7 +8,7 @@ extends SceneTree
 const WorldDataScript = preload("res://scripts/world_data.gd")
 const LAYERS := ["kingdom", "elf", "dwarf", "witch", "demon"]
 const ROOMS := ["battle", "treasure", "shop", "boss"]
-const EXPECT_FEATURE := {"battle": "pillars", "treasure": "chest", "shop": "stall", "boss": "gate"}
+const EXPECT_FEATURE := {"battle": "battle", "treasure": "chest", "shop": "stall", "boss": "gate"}
 
 
 func _initialize() -> void:
@@ -67,12 +67,11 @@ func _run() -> void:
 				await physics_frame
 			await _shot(out_dir, "layer%d_%s" % [layer, rtype])
 			total += 1
-			var expect: String = main.backdrop_path(LAYERS[li], rtype)
 			var feat: String = String(main._props.feature) if main._props != null else ""
-			var ok: bool = main._backdrop_path_now == expect and main._backdrop.visible and main._props != null and main._props.visible and feat == EXPECT_FEATURE[rtype] and main._props.get_child_count() > 0
+			var ok: bool = not main._backdrop.visible and main._props != null and main._props.visible and main._room_root.visible and feat == EXPECT_FEATURE[rtype] and main._props.prop_count > 0
 			if ok:
 				passed += 1
-			print("SCENE CHECK layer%d %s -> %s | 3D建筑=%s(子节点%d) %s" % [layer, rtype, main._backdrop_path_now, feat, main._props.get_child_count() if main._props != null else -1, "OK" if ok else "MISMATCH(expect %s / %s)" % [expect, EXPECT_FEATURE[rtype]]])
+			print("SCENE CHECK layer%d %s -> 3D(%s) 件数=%d %s" % [layer, rtype, feat, main._props.prop_count if main._props != null else -1, "OK" if ok else "MISMATCH(expect %s)" % EXPECT_FEATURE[rtype]])
 
 	print("SCENE GALLERY: %d/%d passed" % [passed, total])
 	SaveData.delete_save()

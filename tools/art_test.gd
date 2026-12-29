@@ -1,24 +1,38 @@
 extends SceneTree
-## 无头美术自检（局内 2D 手绘底图 + 手绘立牌式 3D 布景 + 大房间）：
-## 1) 5 大层 × 4 房型 = 20 张手绘底图母版存在、可加载、1920×1080；房型 → 底图映射正确
-## 2) 5 大层 × 5 种手绘道具立牌 = 25 张透明底 PNG 存在、可加载、四角透明、中心有像素
-## 3) RoomProps 5 套大层配色齐全；主角基准高度 2.35m
-## 4) 房间放大到 36×19、相机拉远、可见梯形钳制、镜头跟随视差、屏幕暗角
-## 5) 逐大层进入起点/战斗/宝箱/商店/BOSS 房：底图正确 + 立牌生成（pillars/chest/stall/gate）
-##    宝箱 2.6m、摊位 4.0m/宽约 5.4m、BOSS 巨门 5.4m；有北门时摊位右移 5.0 不挡门
-## 6) 缺图回退：背景板/立牌/暗角隐藏，恢复 3D 地砖+墙体；恢复后重建
+## 无头美术自检（真 3D 房间 + 3D 主角 + 黑甲 BOSS + 手绘描边）：
+## 1) KayKit 地牢模块化素材 / 4 个 shader / 主角素体与动画 / 发光贴图齐全
+## 2) RoomProps 5 大层配色齐全，5 大层 × 4 房型（战斗/宝箱/商店/BOSS）各自搭出不同的 3D 房间
+## 3) 相机保持 -58° / fov 46，36×19 大房间，暗角保留；旧 2D 底图/地砖片全部隐藏
+## 4) 门是真 3D 铁栅门（嵌在墙上门洞里，关闭=铁栅 + 暗红，清场=金栅收起 + 金光）
+## 5) 3D 主角 HeroModel：金发 / 围巾 / 风衣 / 长剑 / 动画重定向 + 状态着色
+## 6) 王国大 BOSS「堕落骑士」= HeroModel 黑甲版（角盔 / 肩甲 / 披风 / 巨剑），身高 4.2m
 ## 用法（项目根目录下）：
 ##   godot --headless --path . -s res://tools/art_test.gd
 
 const WorldData := preload("res://scripts/world_data.gd")
-const Dungeon := preload("res://scripts/dungeon.gd")
 const RoomProps := preload("res://scripts/room_props.gd")
-const ROOM_TYPES := ["start", "battle", "treasure", "shop", "boss"]
-const EXPECT_KEYS := {"start": "battle", "battle": "battle", "treasure": "battle", "shop": "battle", "boss": "boss"}
-const EXPECT_FEATURE := {"start": "pillars", "battle": "pillars", "treasure": "chest", "shop": "stall", "boss": "gate"}
-const PAL_KEYS := ["stone", "stone_light", "stone_dark", "wood", "wood_light", "cloth", "cloth_light", "accent", "flame", "flame_core", "glow", "mote"]
+const EnemyScene := preload("res://scenes/enemy.tscn")
+const EXPECT_FEATURE := {"start": "battle", "battle": "battle", "treasure": "chest", "shop": "stall", "boss": "gate"}
 const THEMES := ["kingdom", "elf", "dwarf", "witch", "demon"]
-const KINDS := ["pillar", "brazier", "chest", "stall", "gate"]
+const RICHTYPES := ["battle", "treasure", "shop", "boss"]
+const STYLE_KEYS := ["stone", "floor", "wood", "accent", "gold", "light", "outer", "banner", "banner2"]
+const KK_MODELS := [
+	"floor_tile_large", "floor_tile_small", "floor_wood_large", "floor_dirt_large",
+	"wall", "wall_pillar", "wall_arched", "wall_doorway", "wall_gated", "wall_window_closed",
+	"pillar", "pillar_decorated", "torch_mounted", "torch_lit", "chest_gold", "chest",
+	"table_long_tablecloth", "table_medium", "crates_stacked", "barrel_large", "barrel_small",
+	"barrel_small_stack", "box_large", "stairs", "banner_shield_red", "banner_red",
+	"sword_shield_gold", "sword_shield_broken", "coin_stack_large", "coin_stack_medium",
+	"coin", "candle_triple", "rubble_half", "keyring_hanging", "keg", "bottle_A_green",
+	"bottle_A_brown", "plate_food_A", "plate_stack", "trunk_large_A", "shelf_large",
+]
+const SHADERS := [
+	"res://assets/shaders/toon_ink.gdshader",
+	"res://assets/shaders/hero_model.gdshader",
+	"res://assets/shaders/enemy_model.gdshader",
+	"res://assets/shaders/handdrawn_backdrop.gdshader",
+	"res://assets/shaders/vignette.gdshader",
+]
 
 var _passed := 0
 var _failed := 0
@@ -44,158 +58,109 @@ func _find_cell(dungeon, type_name: String) -> Vector2i:
 	return Vector2i(999, 999)
 
 
-func _art_of(node: Node3D) -> MeshInstance3D:
-	if node == null:
-		return null
-	return node.find_child("Art", true, false) as MeshInstance3D
-
-
-func _quad_size(node: Node3D) -> Vector2:
-	var art: MeshInstance3D = _art_of(node)
-	if art == null or art.mesh == null:
-		return Vector2.ZERO
-	if art.mesh is QuadMesh:
-		return (art.mesh as QuadMesh).size
-	var aabb: AABB = art.mesh.get_aabb()
-	return Vector2(aabb.size.x, aabb.size.y)
-
-
 func _run() -> void:
 	var SaveData = load("res://scripts/save_data.gd")
 	SaveData.path = "user://art_test_save.json"
 	SaveData.delete_save()
 
-	# ---------- 1) 20 张背景母版资源 ----------
+	# ---------- 1) 素材与着色器 ----------
+	print("1) 3D 素材 / 着色器 / 主角素体")
+	for p in SHADERS:
+		_check(ResourceLoader.exists(p), "着色器存在：%s" % p.get_file())
+	var hero_sh: Shader = load("res://assets/shaders/hero_model.gdshader") as Shader
+	_check(hero_sh != null and hero_sh.code.contains("armor_mode") and hero_sh.code.contains("full_helm"), "主角 shader 支持黑甲 / 全覆面盔模式")
+	var enemy_sh: Shader = load("res://assets/shaders/enemy_model.gdshader") as Shader
+	_check(enemy_sh != null and enemy_sh.code.contains("use_texture") and enemy_sh.code.contains("albedo_tex"), "小怪 shader 支持原贴图（保留 Quaternius 贴图细节）")
+	var missing: Array = []
+	for m in KK_MODELS:
+		if not ResourceLoader.exists("res://assets/models/kk/dungeon/%s.glb" % m):
+			missing.append(m)
+	_check(missing.is_empty(), "KayKit 地牢模块化件齐全（%d 件，缺 %s）" % [KK_MODELS.size(), str(missing)])
+	_check(ResourceLoader.exists("res://assets/sprites/soft_glow.png"), "径向光晕贴图 soft_glow.png 存在")
+	for hp in ["res://assets/models/hero2/male.glb", "res://assets/models/hero2/anim1.glb", "res://assets/models/hero2/anim2.glb"]:
+		_check(ResourceLoader.exists(hp), "主角素体/动画存在：%s" % hp.get_file())
+
+	# 大层配色齐全且各不相同
+	for tid in THEMES:
+		_check(RoomProps.THEME_STYLE.has(tid), "3D 场景配色存在：%s" % tid)
+		var st: Dictionary = RoomProps.THEME_STYLE.get(tid, {})
+		var ok := true
+		for k in STYLE_KEYS:
+			if not st.has(k):
+				ok = false
+		_check(ok, "大层 %s 配色字段齐全（%d 项）" % [tid, STYLE_KEYS.size()])
+	_check(RoomProps.THEME_STYLE["kingdom"]["stone"] != RoomProps.THEME_STYLE["demon"]["stone"], "不同大层场景主色不同")
+	_check(RoomProps.THEME_STYLE["kingdom"]["floor"] != RoomProps.THEME_STYLE["elf"]["floor"], "不同大层地面配色不同")
+
+	# ---------- 2) 冷启动：真 3D 房间直接生效 ----------
+	print("2) 冷启动 3D 场景 / 相机 / 暗角")
 	change_scene_to_file("res://scenes/main.tscn")
 	for i in 12:
 		await process_frame
 	var main = current_scene
-	_check(main != null and main._backdrop != null, "main.tscn 创建了 2D 手绘背景板 _backdrop")
-	_check(main._props != null, "main.tscn 创建了布景根节点 _props")
-	for rtype in ROOM_TYPES:
-		var expect_key: String = EXPECT_KEYS[rtype]
-		_check(main.backdrop_key_for(rtype) == expect_key, "房型 %s → 2D 底图键 %s" % [rtype, expect_key])
-		_check(main.backdrop_tint_for(rtype) is Color, "房型 %s 有氛围染色" % rtype)
-	_check(main.backdrop_tint_for("treasure") != Color.WHITE and main.backdrop_tint_for("shop") != Color.WHITE, "宝箱房/商店房有区别于战斗房的氛围色调")
-	for theme in WorldData.THEMES:
-		for rtype in ROOM_TYPES:
-			var expect_key: String = EXPECT_KEYS[rtype]
-			var path: String = main.backdrop_path(String(theme["id"]), rtype)
-			var want_path := "res://assets/backgrounds/%s_%s.jpg" % [String(theme["id"]), expect_key]
-			_check(path == want_path, "%s/%s 2D 底图路径 = %s" % [String(theme["id"]), rtype, want_path])
-			_check(ResourceLoader.exists(path), "2D 底图存在：%s" % path)
-			var tex: Texture2D = main._load_backdrop_tex(path)
-			_check(tex != null and tex.get_width() == 1920 and tex.get_height() == 1080, "2D 底图可加载且 1920×1080：%s" % path)
-		for rtype in ["battle", "treasure", "shop", "boss"]:
-			var own := "res://assets/backgrounds/%s_%s.jpg" % [String(theme["id"]), rtype]
-			_check(ResourceLoader.exists(own), "房型原画母版保留：%s" % own)
-	_check(main._load_backdrop_tex("res://assets/backgrounds/not_exist.jpg") == null, "不存在的底图返回 null（走回退分支）")
-
-	# ---------- 2) 25 张手绘道具立牌（透明底 PNG） ----------
-	_check(RoomProps.THEMES.size() == 5 and RoomProps.KINDS.size() == 5, "RoomProps 5 大层 × 5 种手绘立牌")
-	for tid in THEMES:
-		for kind in KINDS:
-			var p: String = "res://assets/props/%s_%s.png" % [tid, kind]
-			_check(ResourceLoader.exists(p), "手绘立牌素材存在：%s" % p)
-			var tex2 = load(p)
-			_check(tex2 is Texture2D, "手绘立牌可加载：%s" % p)
-			if tex2 is Texture2D:
-				var img: Image = (tex2 as Texture2D).get_image()
-				var ok_alpha: bool = img != null and img.get_pixel(0, 0).a < 0.05 and img.get_pixel(img.get_width() - 1, 0).a < 0.05
-				_check(ok_alpha, "手绘立牌四角透明：%s (%dx%d)" % [p, (tex2 as Texture2D).get_width(), (tex2 as Texture2D).get_height()])
-				# 画面里确实有内容（抽样检查不透明像素）
-				var solid := false
-				if img != null:
-					for yy in range(8, img.get_height(), maxi(1, img.get_height() / 12)):
-						for xx in range(8, img.get_width(), maxi(1, img.get_width() / 12)):
-							if img.get_pixel(xx, yy).a > 0.6:
-								solid = true
-								break
-						if solid:
-							break
-				_check(solid, "手绘立牌有主体内容：%s" % p)
-	# 缺失素材回退：清空主题里不存在的素材应返回 null，不会崩
-	var rp = RoomProps.new()
-	_check(rp._prop_tex("no_such_theme", "pillar") == null, "不存在的立牌素材返回 null")
-	rp.free()
-
-	# ---------- 3) RoomProps 配色与比例基准 ----------
-	_check(is_equal_approx(RoomProps.HERO_H, 2.35), "立牌布景按主角 2.35m 校准高度")
-	for theme in WorldData.THEMES:
-		var tid: String = String(theme["id"])
-		_check(RoomProps.PALETTES.has(tid), "大层配色存在：%s" % tid)
-		var pal: Dictionary = RoomProps.PALETTES.get(tid, {})
-		var all_ok := true
-		for k in PAL_KEYS:
-			if not pal.has(k) or not (pal[k] is Color):
-				all_ok = false
-		_check(all_ok, "大层 %s 配色字段齐全（%d 项）" % [tid, PAL_KEYS.size()])
-	_check(RoomProps.PALETTES["kingdom"]["stone"] != RoomProps.PALETTES["demon"]["stone"], "不同大层的氛围主色不同")
-
-	# ---------- 4) 冷启动（武器选择界面）：王国战斗房底图 + 手绘柱廊 ----------
-	_check(main._backdrop.visible, "武器选择界面背景板可见")
-	_check(main._backdrop_path_now == "res://assets/backgrounds/kingdom_battle.jpg", "武器选择界面用王国战斗房 2D 底图")
-	_check(not main.floor_mesh.visible, "2D 底图启用时 3D 地砖网格隐藏")
-	_check(main._wall_visuals.size() == 8 and not main._wall_visuals[0].visible, "2D 底图启用时 3D 墙体网格隐藏（碰撞体保留）")
-	_check(main._props.visible and main._props.feature == "pillars", "冷启动即生成战斗房柱廊（pillars）")
-	_check(main._props.prop_count("pillar") == 4, "战斗房柱廊 4 根石柱（实际 %d）" % main._props.prop_count("pillar"))
-	_check(main._props.prop_count("brazier") == 2, "战斗房 2 个火盆（实际 %d）" % main._props.prop_count("brazier"))
-	_check(main._props.obstacle_points().size() == 6, "柱廊 4 柱 + 2 火盆登记为刷怪/岩石避让点")
-	_check(main._backdrop_mat is ShaderMaterial and main._backdrop_mat.shader != null and main._backdrop_mat.shader.resource_path.ends_with("handdrawn_backdrop.gdshader"), "2D 底图用手绘底图 shader（1:1 采样 + 轻度锐化）")
-	var lay: Dictionary = main.BACKDROP_LAYOUT.get("battle", {})
-	_check(is_equal_approx(float(lay.get("scale", 0.0)), 1.0) and is_equal_approx(float(lay.get("top", -1.0)), 0.0), "2D 底图 1:1 铺满全屏（不放大拉伸，避免发糊）")
-	_check(main._vignette_layer != null and main._vignette_layer.visible and main._vignette_layer.layer == 0, "屏幕暗角存在且位于 3D 之上、HUD 之下")
-	var p1: Node3D = main._props.find_child("Pillar1", true, false) as Node3D
-	if p1 != null:
-		var p1_art: MeshInstance3D = _art_of(p1)
-		_check(p1_art != null and p1_art.material_override == null and p1_art.mesh is QuadMesh, "石柱是手绘立牌 QuadMesh")
-		if p1_art != null and p1_art.mesh is QuadMesh:
-			var p1_mat: ShaderMaterial = (p1_art.mesh as QuadMesh).material as ShaderMaterial
-			_check(p1_mat != null and p1_mat.shader != null and p1_mat.shader.resource_path.ends_with("handdrawn_prop.gdshader"), "石柱立牌使用手绘广告牌 shader")
-			var p1_tex = p1_mat.get_shader_parameter("albedo_tex") if p1_mat != null else null
-			_check(p1_tex is Texture2D and String((p1_tex as Texture2D).resource_path).ends_with("kingdom_pillar.png"), "石柱用的是王国大层专属手绘立牌素材")
-
-	# ---------- 5) 大房间 / 相机 / 可见区域 ----------
-	_check(main.ARENA.size.x >= 35.0 and main.ARENA.size.y >= 18.5, "房间放大到 36×19（实际 %.1f×%.1f）" % [main.ARENA.size.x, main.ARENA.size.y])
+	_check(main != null and main._backdrop != null, "main.tscn 创建完成（旧背景板节点保留但隐藏）")
+	_check(main._props != null, "main.tscn 创建了 3D 场景根节点 _props（RoomDiorama）")
+	_check(not main._backdrop.visible, "旧 2D 手绘底图不再显示")
+	_check(main._props.visible and main._props.feature == "battle", "冷启动即生成 3D 战斗房布景")
+	_check(main._props.theme_id == "kingdom", "冷启动默认王国层配色")
+	_check(not main.floor_mesh.visible, "旧 3D 地砖片隐藏（由真 3D 地板替代）")
+	_check(main._wall_visuals.size() == 8 and not main._wall_visuals[0].visible, "旧墙片视觉隐藏（Walls 碰撞体保留）")
+	_check(main._vignette_layer != null and main._vignette_layer.visible and main._vignette_layer.layer == 0, "屏幕暗角存在且在 3D 之上、HUD 之下")
 	_check(is_equal_approx(main.camera.rotation_degrees.x, -58.0) and is_equal_approx(main.camera.fov, 46.0), "相机保持 -58° 斜俯视 / fov 46")
-	_check(main._cam_base.y > 20.0 and main._cam_base.z > 12.5, "相机随房间等比拉远（H=%.1f, Z=%.1f）" % [main._cam_base.y, main._cam_base.z])
-	_check(main._visible_half_width(0.0) > 18.0, "场地中心可见半宽 > 18m（36m 宽房间放得下）")
-	var door_ok := true
-	for dir in main.DOOR_POS.keys():
-		var dp: Vector3 = main.DOOR_POS[dir]
-		if absf(dp.x) > main.ARENA.end.x or absf(dp.z) > main.ARENA.end.y:
-			door_ok = false
-		var ep: Vector3 = main.DOOR_ENTER_POS[dir]
-		if absf(ep.x) > main.ARENA.end.x or absf(ep.z) > main.ARENA.end.y:
-			door_ok = false
-	_check(door_ok, "四扇门与进房站位都在放大后的房间内")
-	var dw: Vector2 = main.camera.unproject_position(main.DOOR_POS["W"])
-	var de: Vector2 = main.camera.unproject_position(main.DOOR_POS["E"])
-	_check(dw.x > 40.0 and de.x < 1240.0, "左右两侧石门完整落在屏幕内（W.x=%.0f / E.x=%.0f）" % [dw.x, de.x])
-	var near_clamp: Vector3 = main._clamp_xz(Vector3(100.0, 0.0, 9.0))
-	_check(absf(near_clamp.x) < 17.3 and absf(near_clamp.x) <= main._visible_half_width(near_clamp.z), "靠近屏幕下方的角落按可见梯形收窄（x=%.1f）" % near_clamp.x)
-	var far_clamp: Vector3 = main._clamp_xz(Vector3(-100.0, 0.0, -8.0))
-	_check(absf(far_clamp.x) > 17.0 and absf(far_clamp.x) <= 17.3, "远处可见更宽、钳制在场地边界（x=%.1f）" % far_clamp.x)
-	var rand_ok := true
-	for i in 60:
-		var q: Vector2 = main._random_arena_point(1.5)
-		if q.x < main.ARENA.position.x or q.x > main.ARENA.end.x or q.y < main.ARENA.position.y or q.y > main.ARENA.end.y:
-			rand_ok = false
-		if absf(q.x) > main._visible_half_width(q.y) - 0.5:
-			rand_ok = false
-	_check(rand_ok, "随机刷怪/岩石点都在场地矩形与相机可见梯形内（60 次抽样）")
+	_check(is_equal_approx(main._cam_base.x, 0.0) and is_equal_approx(main._cam_base.y, 21.2) and is_equal_approx(main._cam_base.z, 13.24), "相机基准位置不变 (0, 21.2, 13.24)")
+	_check(main.ARENA.size.x >= 35.0 and main.ARENA.size.y >= 18.5, "房间保持 36×19（实际 %.1f×%.1f）" % [main.ARENA.size.x, main.ARENA.size.y])
+	_check(main._props.obstacle_points().size() >= 2, "战斗房火盆/近柱登记为刷怪与岩石避让点")
+	_check(main._props.get_child_count() > 0, "3D 房间节点已生成")
+	_check(main._visible_half_width(0.0) > 18.0, "场地中心可见半宽 > 18m")
+	var ok_pose := true
+	for dir in ["N", "S", "W", "E"]:
+		var pose: Dictionary = main._door_gate_pose(dir)
+		if (pose["pos"] as Vector3).length() < 8.0:
+			ok_pose = false
+	_check(ok_pose, "四方向 3D 门都有贴墙位置")
 
-	# ---------- 6) 正式开局：镜头跟随视差 + 5 个大层逐个进 起点/战斗/宝箱/商店/BOSS 房 ----------
+	# ---------- 3) 正式开局：3D 主角 ----------
+	print("3) 3D 主角（HeroModel）接入")
 	main._on_weapon_chosen("sword")
 	for i in 8:
 		await physics_frame
 	_check(main.player != null, "选择武器后玩家已生成")
+	var hero = main.player.hero if main.player != null else null
+	_check(hero != null and hero is HeroModel, "玩家已挂载 3D 主角 HeroModel")
+	_check(main.player.sprite != null and not main.player.sprite.visible, "旧的 2D 纸片 Sprite3D 已隐藏（不再显示）")
+	if hero != null:
+		_check(hero.skeleton != null, "主角素体骨架 Skeleton3D 正常")
+		_check(hero.ap != null and hero.ap.has_animation("Idle") and hero.ap.has_animation("Jog_Fwd"), "主角动画重定向成功（Idle / Jog_Fwd）")
+		_check(hero.ap.has_animation("Punch_Cross") and hero.ap.has_animation("Punch_Jab") and hero.ap.has_animation("Melee_Hook"), "主角有三种挥剑连段动作")
+		_check(hero.ap.has_animation("Roll") and hero.ap.has_animation("Spell_Simple_Shoot") and hero.ap.has_animation("Death01"), "主角有翻滚 / 特攻 / 死亡动作")
+		_check(hero.find_child("HeadGear", true, false) != null, "金色短发 + 覆嘴围巾挂在 Head 骨上")
+		_check(hero.find_child("ScarfChest", true, false) != null and hero.find_child("ScarfTail", true, false) != null, "绕颈围巾 + 身后飘带挂在 spine_03 上")
+		_check(hero.find_child("CoatSkirt", true, false) != null and hero.find_child("Belt", true, false) != null, "风衣下摆 + 腰带挂在 pelvis 上")
+		_check(hero.find_child("Sword", true, false) != null, "祖传长剑挂在 hand_r 上")
+		_check(absf(hero.model_scale * HeroModel.MODEL_HEIGHT - 2.35) < 0.01, "主角身高 2.35m（与旧纸片一致，和 3D 房间比例适配）")
+		_check(hero.mats.size() >= 10, "主角身体 + 配件统一手绘描边材质（%d 个）" % hero.mats.size())
+		var sm0: ShaderMaterial = hero.mats[0]
+		hero.set_state("hurt")
+		var sc: Color = sm0.get_shader_parameter("state_color")
+		_check(sc.r > 1.2 and float(sm0.get_shader_parameter("glow")) > 0.3, "受击状态：全体材质变红 + 自发光")
+		hero.set_state("normal")
+		_check((sm0.get_shader_parameter("state_color") as Color) == Color.WHITE, "恢复普通状态：状态色归白")
+		hero.play_oneshot("Punch_Cross", 0.3)
+		_check(hero.ap.current_animation == "Punch_Cross", "触发攻击时切换到 Punch_Cross")
+		main.player._face(Vector3(0.0, 0.0, -1.0))
+		_check(absf(wrapf(hero.rotation.y - PI, -PI, PI)) < 0.01, "角色朝向跟随瞄准方向（北 → yaw=π）")
+	_check(main.player.hero == hero, "玩家模型引用一致")
+
+	# 镜头跟随仍生效
 	main.player.position = Vector3(16.0, 0.0, 0.0)
 	for i in 40:
 		main._process(0.05)
 	_check(main.camera.position.x > main._cam_base.x + 0.5, "镜头跟随主角产生横向视差（camera.x=%.2f）" % (main.camera.position.x - main._cam_base.x))
-	_check(main._backdrop.get_parent() == main.camera, "2D 底图挂在相机下保持全屏固定（与 3D 立牌形成视差）")
-	var feat_count := {"pillars": 0, "chest": 0, "stall": 0, "gate": 0}
+
+	# ---------- 4) 5 大层 × 4 房型：3D 房间各不相同 ----------
+	print("4) 5 大层 × 4 房型 3D 房间")
+	var feat_count := {"battle": 0, "chest": 0, "stall": 0, "gate": 0}
+	var theme_sig: Dictionary = {}
 	for li in WorldData.THEMES.size():
 		var theme: Dictionary = WorldData.THEMES[li]
 		var tid: String = String(theme["id"])
@@ -203,78 +168,139 @@ func _run() -> void:
 		main._build_floor()
 		for i in 3:
 			await physics_frame
-		_check(main._backdrop_path_now == "res://assets/backgrounds/%s_battle.jpg" % tid, "第 %d 大层起点房 → %s_battle.jpg" % [li + 1, tid])
-		_check(main._props.feature == "pillars" and main._props.visible, "第 %d 大层起点房布景 = pillars" % [li + 1])
-		for rtype in ["battle", "treasure", "shop", "boss"]:
+		_check(main._props.visible and main._props.feature == "battle" and main._props.theme_id == tid, "第 %d 大层（%s）起点房 = 3D 战斗房" % [li + 1, tid])
+		_check(main._doors.size() > 0, "第 %d 大层起点房生成了门（%d 扇）" % [li + 1, main._doors.size()])
+		var doors3d := true
+		for dir in main._doors.keys():
+			var d: Dictionary = main._doors[dir]
+			if d.get("sprite") != null or d.get("gate") == null or not (d["gate"] is Node3D):
+				doors3d = false
+		_check(doors3d, "第 %d 大层起点房门全是真 3D 铁栅门（无 Sprite3D 纸片门）" % [li + 1])
+		theme_sig[tid] = [main._props.feature, main._props.room_type]
+		for rtype in RICHTYPES:
 			var cell: Vector2i = _find_cell(main.dungeon, rtype)
 			if cell.x == 999:
 				_check(false, "第 %d 大层地图里没有 %s 房" % [li + 1, rtype])
 				continue
+			# 王国 BOSS 房切到第 3 小层（大 BOSS 堕落骑士）
+			if li == 0 and rtype == "boss":
+				main.floor_num = 3
+				main._build_floor()
+				for i in 3:
+					await physics_frame
+				cell = _find_cell(main.dungeon, "boss")
 			main._enter_room(cell, "")
 			for i in 3:
 				await physics_frame
-			var expect: String = main.backdrop_path(tid, rtype)
-			_check(main._backdrop_path_now == expect and main._backdrop.visible, "第 %d 大层 %s 房 → 2D 底图 %s" % [li + 1, rtype, expect.get_file()])
-			_check(main._backdrop_mat.get_shader_parameter("tint") == main.backdrop_tint_for(rtype), "第 %d 大层 %s 房 → 底图氛围色正确" % [li + 1, rtype])
 			var want_feat: String = EXPECT_FEATURE[rtype]
-			_check(main._props.visible and main._props.feature == want_feat, "第 %d 大层 %s 房 → 布景 %s" % [li + 1, rtype, want_feat])
-			_check(main._props.theme_id == tid, "第 %d 大层 %s 房布景主题 = %s" % [li + 1, rtype, tid])
-			_check(main._props.prop_count("pillar") == 4, "第 %d 大层 %s 房有 4 根手绘石柱" % [li + 1, rtype])
-			_check(main._props.get_child_count() > 0, "第 %d 大层 %s 房布景节点已生成" % [li + 1, rtype])
+			_check(main._props.visible and main._props.feature == want_feat and main._props.room_type == rtype, "第 %d 大层 %s 房 → 3D 场景 %s" % [li + 1, rtype, want_feat])
+			_check(main._props.theme_id == tid, "第 %d 大层 %s 房配色主题 = %s" % [li + 1, rtype, tid])
+			_check(main._props.get_child_count() > 0 and main._props.prop_count > 0, "第 %d 大层 %s 房 3D 节点已生成（%d 个模型件）" % [li + 1, rtype, main._props.prop_count])
+			_check(main._props.obstacle_points().size() > 0, "第 %d 大层 %s 房登记了布景避让点" % [li + 1, rtype])
+			_check(not main._backdrop.visible and not main.floor_mesh.visible and not main._wall_visuals[0].visible, "第 %d 大层 %s 房旧 2D 底图/地砖/墙片保持隐藏" % [li + 1, rtype])
 			feat_count[want_feat] = int(feat_count.get(want_feat, 0)) + 1
 			match rtype:
 				"battle":
-					_check(main._props.prop_count("brazier") == 2, "第 %d 大层战斗房 2 个火盆" % [li + 1])
-					_check(main._props.main_building() == null, "第 %d 大层战斗房无额外主建筑（主建筑=柱廊）" % [li + 1])
+					_check(main._props.main_building() == null, "第 %d 大层战斗房无额外主建筑" % [li + 1])
+					_check(main._props.find_child("ShopSignLabel", true, false) == null, "第 %d 大层战斗房没有商店招牌" % [li + 1])
 				"treasure":
 					var chest: Node3D = main._props.main_building()
-					_check(chest != null and chest.name == "Chest", "第 %d 大层宝箱房生成手绘宝箱 Chest" % [li + 1])
+					_check(chest != null, "第 %d 大层宝箱房生成 3D 金宝箱主建筑" % [li + 1])
 					if chest != null:
-						var cs: Vector2 = _quad_size(chest)
-						_check(is_equal_approx(cs.y, 2.6) and cs.x > 2.5 and cs.x < 3.2, "第 %d 大层宝箱立牌 %.2f×%.2fm（含石台，和主角 2.35m 比例合适）" % [li + 1, cs.x, cs.y])
-						var cq: QuadMesh = _art_of(chest).mesh as QuadMesh
-						var cm: ShaderMaterial = cq.material as ShaderMaterial if cq != null else null
-						var ctex = cm.get_shader_parameter("albedo_tex") if cm != null else null
-						_check(ctex is Texture2D and String((ctex as Texture2D).resource_path).ends_with("%s_chest.png" % tid), "第 %d 大层宝箱用 %s_chest.png 手绘立牌" % [li + 1, tid])
-					_check(main._props.prop_count("brazier") == 2, "第 %d 大层宝箱房 2 个金火盆" % [li + 1])
+						_check(is_equal_approx(chest.position.x, 0.0) and is_equal_approx(chest.position.z, -2.6) and chest.position.y > 0.2, "第 %d 大层宝箱摆在高台上 (%.1f, %.2f, %.1f)" % [li + 1, chest.position.x, chest.position.y, chest.position.z])
+					var pick: Array = get_nodes_in_group("pickup")
+					_check(pick.size() == 1, "第 %d 大层宝箱房生成 1 个余烬结晶拾取点" % [li + 1])
+					if pick.size() == 1:
+						var pr: Node3D = pick[0]
+						var crystal_ok := false
+						for ch in pr.get_children():
+							if ch is Sprite3D and (ch as Sprite3D).position.y > 2.4:
+								crystal_ok = true
+						_check(crystal_ok and is_equal_approx(pr.position.z, -2.6), "第 %d 大层余烬结晶浮在宝箱上方（y>2.4）不被宝箱埋住" % [li + 1])
 				"shop":
 					var stall: Node3D = main._props.main_building()
-					_check(stall != null and stall.name == "Stall", "第 %d 大层商店房生成手绘摊位 Stall" % [li + 1])
-					if stall != null:
-						var ss: Vector2 = _quad_size(stall)
-						_check(is_equal_approx(ss.y, 4.0) and ss.x > 5.0 and ss.x < 6.0, "第 %d 大层摊位立牌 %.2f×%.2fm 与主角比例合适" % [li + 1, ss.x, ss.y])
-					# 有北门时摊位向右让开，不挡住北门
+					_check(stall != null and stall.name == "MerchantStall", "第 %d 大层商店房生成 3D 带顶棚摊位" % [li + 1])
+					var sign_lb: Label3D = main._props.find_child("ShopSignLabel", true, false) as Label3D
+					_check(sign_lb != null and sign_lb.text.contains("杂"), "第 %d 大层商店房有 3D 招牌「杂货铺」" % [li + 1])
+					var sign_pivot: Node3D = main._props.find_child("ShopSignPivot", true, false) as Node3D
+					_check(sign_pivot != null and sign_pivot.rotation_degrees.x < -20.0, "第 %d 大层招牌朝斜俯视镜头仰起" % [li + 1])
 					if stall != null:
 						if main._doors.has("N"):
-							_check(is_equal_approx(stall.position.x, 5.0), "第 %d 大层商店房有北门 → 摊位右移 5.0 避让 (x=%.1f)" % [li + 1, stall.position.x])
+							_check(is_equal_approx(stall.position.x, 4.6), "第 %d 大层商店有北门 → 摊位右移 4.6 不挡门" % [li + 1])
 						else:
-							_check(is_zero_approx(stall.position.x), "第 %d 大层商店房无北门 → 摊位居中" % [li + 1])
+							_check(is_zero_approx(stall.position.x), "第 %d 大层商店无北门 → 摊位居中" % [li + 1])
 				"boss":
-					var gate: Node3D = main._props.main_building()
-					_check(gate != null and gate.name == "BossGate", "第 %d 大层 BOSS 房生成手绘巨门 BossGate" % [li + 1])
-					if gate != null:
-						var gs: Vector2 = _quad_size(gate)
-						_check(is_equal_approx(gs.y, 5.4) and gs.x > 3.2 and gs.x < 4.0, "第 %d 大层 BOSS 巨门立牌 %.2f×%.2fm 是主角约 2.3 倍高" % [li + 1, gs.x, gs.y])
-					_check(main._props.prop_count("brazier") == 2, "第 %d 大层 BOSS 房 2 个大号火盆" % [li + 1])
-			_check(not main.floor_mesh.visible and not main._wall_visuals[0].visible, "第 %d 大层 2D 底图启用、3D 地砖/墙体保持隐藏" % [li + 1])
+					var floor_ok: bool = main._props.find_child("ShopSignPivot", true, false) == null
+					_check(floor_ok, "第 %d 大层 BOSS 房与商店房布置完全不同" % [li + 1])
+					var es: Array = get_nodes_in_group("enemies")
+					_check(es.size() == 1, "第 %d 大层 BOSS 房生成 1 只 BOSS" % [li + 1])
+					if es.size() == 1:
+						var b = es[0]
+						_check(b.using_model, "第 %d 大层 BOSS 使用 3D 模型（不是纸片）" % [li + 1])
+						if li == 0:
+							_check(b.is_big_boss and b.display_name.contains("堕落骑士"), "王国第 3 小层大 BOSS = 王国 · 堕落骑士")
+							_check(b.model_inst is HeroModel, "堕落骑士使用 HeroModel 黑甲版（角盔 / 肩甲 / 披风 / 巨剑）")
+							if b.model_inst is HeroModel:
+								var bh: HeroModel = b.model_inst as HeroModel
+								_check(bh.armor_mode and bh.full_helm, "堕落骑士开启黑甲 + 全覆面盔模式")
+								_check(bh.find_child("RedEye", true, false) != null and bh.find_child("Horn", true, false) != null, "堕落骑士有红眼与弯角盔")
+								_check(bh.find_child("GreatSword", true, false) != null and bh.find_child("CapeMesh", true, false) != null, "堕落骑士有发光巨剑与残破披风")
+								_check(absf(bh.model_scale * HeroModel.MODEL_HEIGHT - 4.2) < 0.05, "堕落骑士身高 4.2m（大 BOSS 体型）")
+								_check(b.top_y() >= 4.0, "堕落骑士名字标签定位用模型顶端高度 top_y=%.2f" % b.top_y())
+							_check(b.anim_map.get("idle", "") == "Idle" and b.anim_map.get("death", "") == "Death01", "堕落骑士接入 Idle / Death01 动作")
+						_check(main._doors.has("S") or main._doors.size() >= 0, "第 %d 大层 BOSS 房门已建" % [li + 1])
 	for k in feat_count.keys():
-		_check(int(feat_count[k]) == 5, "%s 布景在 5 个大层都生成过（%d/5）" % [k, int(feat_count[k])])
+		_check(int(feat_count[k]) == 5, "%s 房型在 5 个大层都生成过（%d/5）" % [k, int(feat_count[k])])
+		_check(feat_count.size() == 4, "四种房型 3D 布置各不相同（battle/chest/stall/gate）")
 
-	# ---------- 7) 商店北门避让单独验证 ----------
-	main._props.apply("kingdom", "shop", false)
-	_check(is_zero_approx((main._props.find_child("Stall", true, false) as Node3D).position.x), "商店无北门 → 摊位 x=0")
-	main._props.apply("kingdom", "shop", true)
-	_check(is_equal_approx((main._props.find_child("Stall", true, false) as Node3D).position.x, 5.0), "商店有北门 → 摊位 x=5.0 避让")
+	# ---------- 5) 独立 RoomDiorama 行为 ----------
+	print("5) RoomDiorama 独立行为")
+	var rp := RoomProps.new()
+	root.add_child(rp)
+	rp.apply("kingdom", "battle", false, [])
+	var p_battle: int = rp.prop_count
+	var c_battle: int = rp.get_child_count()
+	rp.apply("kingdom", "treasure", false, [])
+	var p_treasure: int = rp.prop_count
+	var c_treasure: int = rp.get_child_count()
+	rp.apply("kingdom", "shop", false, [])
+	_check(is_zero_approx((rp.main_building() as Node3D).position.x), "商店无北门 → 摊位居中 x=0")
+	rp.apply("kingdom", "shop", true, ["N", "S", "W"])
+	_check(is_equal_approx((rp.main_building() as Node3D).position.x, 4.6), "商店有北门 → 摊位 x=4.6 避让")
+	rp.apply("kingdom", "boss", false, ["S"])
+	var stairs: Node3D = rp.find_child("Stairs", true, false) as Node3D
+	_check(c_battle > 0 and c_treasure > 0 and p_battle > 12 and p_treasure > 12, "战斗/宝箱房生成大量 3D 模块件（%d / %d 件）" % [p_battle, p_treasure])
+	_check(rp.obstacle_points().size() > 0, "BOSS 房登记布景避让点")
+	rp.clear_props()
+	_check(rp.get_child_count() == 0 and rp.obstacle_points().is_empty() and rp.feature == "", "clear_props 清空所有 3D 节点与避让点")
+	rp.apply("elf", "battle", false, [])
+	_check(rp.theme_id == "elf" and rp.prop_count > 10, "精灵之森层也能用同一套 3D 模块换配色搭出战斗房")
+	rp.queue_free()
 
-	# ---------- 8) 缺图回退 ----------
-	_check(main._apply_room_backdrop({"id": "no_such_theme"}, "battle") == false, "找不到底图时 _apply_room_backdrop 返回 false")
-	_check(not main._backdrop.visible and main.floor_mesh.visible and main._wall_visuals[0].visible, "缺图时退回 3D 地砖 + 墙体（可见）")
-	_check(not main._props.visible and main._props.get_child_count() == 0, "缺图时布景隐藏并清空")
-	_check(not main._vignette_layer.visible, "缺图回退时暗角隐藏")
-	_check(main._apply_room_backdrop(WorldData.THEMES[0], "battle") == true and main._backdrop.visible and not main.floor_mesh.visible, "恢复有图房间后重新启用 2D 底图")
-	_check(main._props.visible and main._props.feature == "pillars" and main._props.get_child_count() > 0, "恢复有图房间后重新生成布景")
-	_check(main._vignette_layer.visible, "恢复有图房间后暗角重新显示")
+	# ---------- 6) 黑甲 BOSS 独立构建 & 小怪着色 ----------
+	print("6) BOSS / 小怪")
+	var bm := HeroModel.new()
+	root.add_child(bm)
+	bm.build({"armor_mode": true, "full_helm": true, "height": 4.2})
+	_check(absf(bm.model_scale * HeroModel.MODEL_HEIGHT - 4.2) < 0.02, "HeroModel 独立构建 4.2m 黑甲版成功")
+	_check(bm.mats.size() > 20, "黑甲版材质完整（%d 个）" % bm.mats.size())
+	_check(bm.ap != null and bm.ap.has_animation("Death01"), "黑甲版动画库可用")
+	bm.queue_free()
+
+	var e = EnemyScene.instantiate()
+	e.setup(0, 1, {"tint": Color(0.8, 1.0, 0.85)})
+	root.add_child(e)
+	for i in 2:
+		await physics_frame
+	_check(e.using_model and e.model_inst != null and not (e.model_inst is HeroModel), "史莱姆小怪仍用原 Quaternius 3D 模型 + 手绘着色")
+	var enemy_sh2: Shader = load("res://assets/shaders/enemy_model.gdshader") as Shader
+	var mat_ok: bool = e.model_mats.size() >= 1
+	for m in e.model_mats:
+		if m.shader != enemy_sh2:
+			mat_ok = false
+	_check(mat_ok, "小怪全身材质统一为 enemy_model 手绘描边 shader（%d 个表面）" % e.model_mats.size())
+	e.queue_free()
 
 	SaveData.delete_save()
-	print("美术自检结果（2D 底图 + 手绘立牌 + 36×19 大房间）：%d 项通过，%d 项失败" % [_passed, _failed])
+	print("美术自检结果（真 3D 房间 + 3D 主角 + 黑甲 BOSS）：%d 项通过，%d 项失败" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)

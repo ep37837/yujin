@@ -175,10 +175,16 @@ func _setup_stage() -> void:
 	camera.fov = 46.0
 	camera.current = true
 
-	sun.rotation_degrees = Vector3(-52.0, -35.0, 0.0)
-	sun.light_energy = 1.15
+	sun.rotation_degrees = Vector3(-50.0, -32.0, 0.0)
+	sun.light_energy = 1.18
+	sun.light_color = Color(1.0, 0.93, 0.84)
 	sun.shadow_enabled = true
-
+	# 环境光压暗一点，让火把 / 火盆 / 主题灯形成明暗对比，3D 体积感更明显
+	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if we != null and we.environment != null:
+		we.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		we.environment.ambient_light_color = Color(0.50, 0.56, 0.78)
+		we.environment.ambient_light_energy = 0.44
 	_setup_backdrop()
 
 
@@ -232,25 +238,20 @@ func backdrop_path(theme_id: String, room_type: String) -> String:
 	return "%s%s_%s.jpg" % [BACKDROP_DIR, theme_id, backdrop_key_for(room_type)]
 
 
-## 切换当前房间的 2D 手绘底图 + 3D 建筑（找不到底图时退回 3D 地砖 + 墙体，不影响游玩）
-## has_north: 本房间北侧有没有门（商店房有北门时把 3D 摊位向右让开，不挡门）
-func _apply_room_backdrop(theme: Dictionary, room_type: String, has_north: bool = false) -> bool:
-	var key: String = backdrop_key_for(room_type)
-	var path: String = backdrop_path(String(theme["id"]), room_type)
-	var tex: Texture2D = _load_backdrop_tex(path)
-	if tex == null:
-		_set_backdrop_active(false)
-		_backdrop_path_now = ""
-		if _props != null:
-			_props.clear_props()
-		return false
-	_backdrop_mat.set_shader_parameter("albedo_tex", tex)
-	_backdrop_mat.set_shader_parameter("tint", backdrop_tint_for(room_type))
-	_layout_backdrop(BACKDROP_LAYOUT.get(key, BACKDROP_LAYOUT["battle"]))
-	_set_backdrop_active(true)
-	_backdrop_path_now = path
+## 切换当前房间的 3D 场景：统一的真 3D 模块化地牢（RoomDiorama）按大层配色 + 房型搭出
+## 战斗 / 宝箱 / 商店 / BOSS 四种完全不同的房间；旧的 2D 手绘底图与地砖墙片隐藏不再显示
+func _apply_room_backdrop(theme: Dictionary, room_type: String, has_north: bool = false, doors: Array = []) -> bool:
+	_backdrop.visible = false
+	_backdrop_path_now = ""
+	floor_mesh.visible = false
+	for v in _wall_visuals:
+		if is_instance_valid(v):
+			v.visible = false
 	if _props != null:
-		_props.apply(String(theme["id"]), room_type, has_north)
+		_props.visible = true
+		_props.apply(String(theme["id"]), room_type, has_north, doors)
+	if _vignette_layer != null:
+		_vignette_layer.visible = true
 	return true
 
 
@@ -505,7 +506,7 @@ func _enter_room(cell: Vector2i, from_dir: String) -> void:
 
 	# 先放门（清空后真的能走），再换 2D 手绘底图 + 3D 建筑（3D 摊位需要知道北边有没有门）
 	_build_doors()
-	_apply_room_backdrop(theme, rtype, _doors.has("N"))
+	_apply_room_backdrop(theme, rtype, _doors.has("N"), _doors.keys())
 
 	match rtype:
 		Dungeon.TYPE_START:
@@ -530,23 +531,68 @@ func _enter_room(cell: Vector2i, from_dir: String) -> void:
 	hud.set_map(dungeon, current_cell)
 
 
-## 每个方向有相邻房间就摆一扇门（door.png 石门 + 顶部文字 + 地面光环）
+## 门的真实 3D 位置：开在房间北墙 / 东西墙的 wall_doorway 门洞里（南门没有墙，立在 DOOR_POS 上）
+func _door_gate_pose(dir: String) -> Dictionary:
+	match dir:
+		"N": return {"pos": Vector3(0.0, 0.0, -9.44), "yaw": 0.0}
+		"S": return {"pos": Vector3(0.0, 0.0, 9.55), "yaw": PI}
+		"W": return {"pos": Vector3(-18.18, 0.0, 0.0), "yaw": PI * 0.5}
+		"E": return {"pos": Vector3(18.18, 0.0, 0.0), "yaw": -PI * 0.5}
+	return {"pos": Vector3.ZERO, "yaw": 0.0}
+
+
+func _door_mesh(size: Vector3, pos: Vector3, mat: ShaderMaterial, parent: Node3D) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.position = pos
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	parent.add_child(mi)
+	return mi
+
+
+## 每个方向有相邻房间就摆一扇真 3D 铁栅门（嵌在墙上的门洞里）+ 门口光圈 + 顶部文字
 func _build_doors() -> void:
+	var iron_col := Color(0.34, 0.37, 0.48)
+	var gate_w := 2.9
+	var gate_h := 2.72
+	var gate_base := 0.56
 	for dir in dungeon.neighbors(current_cell):
 		var root := Node3D.new()
+		root.name = "Door_" + String(dir)
 		root.position = DOOR_POS[dir]
 
-		var sp := Sprite3D.new()
-		sp.texture = DOOR_TEX
-		sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		sp.shaded = false
-		sp.double_sided = true
-		sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-		sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		sp.pixel_size = DOOR_SPRITE_H / float(DOOR_TEX.get_height())
-		sp.position = Vector3(0.0, DOOR_SPRITE_H * 0.5, 0.0)
-		root.add_child(sp)
+		# --- 3D 门体：挂在 _room_root（世界坐标），不随门口标签/光圈移动 ---
+		var pose := _door_gate_pose(dir)
+		var gate_root := Node3D.new()
+		gate_root.name = "Gate_" + String(dir)
+		gate_root.position = pose["pos"]
+		gate_root.rotation.y = float(pose["yaw"])
+		_room_root.add_child(gate_root)
 
+		var mat := ModelStyle.make_toon(null, iron_col, Color.WHITE, {"ink": 0.82, "shade_floor": 0.58})
+		var gate := Node3D.new()
+		gate.name = "GateBars"
+		gate_root.add_child(gate)
+		for i in 7:
+			var gx: float = -gate_w * 0.5 + float(i) * (gate_w / 6.0)
+			_door_mesh(Vector3(0.13, gate_h, 0.13), Vector3(gx, gate_base + gate_h * 0.5, 0.0), mat, gate)
+			# 栅条尖头
+			var tip := _door_mesh(Vector3(0.17, 0.22, 0.17), Vector3(gx, gate_base + gate_h + 0.10, 0.0), mat, gate)
+			tip.rotation_degrees = Vector3(45.0, 0.0, 0.0)
+		for yy in [gate_base + 0.22, gate_base + gate_h * 0.52, gate_base + gate_h - 0.16]:
+			_door_mesh(Vector3(gate_w + 0.34, 0.15, 0.17), Vector3(0.0, yy, 0.0), mat, gate)
+		# 两侧门柱 + 横梁：石质门框，敞开/封锁都不发光（只有栅门与地面光圈提示状态）
+		var frame_mat := ModelStyle.make_toon(null, Color(0.40, 0.44, 0.58), Color.WHITE, {"ink": 0.84, "shade_floor": 0.54})
+		for sx in [-1.0, 1.0]:
+			_door_mesh(Vector3(0.38, 3.75, 0.62), Vector3(sx * (gate_w * 0.5 + 0.32), 1.875, 0.0), frame_mat, gate_root)
+			_door_mesh(Vector3(0.62, 0.42, 0.74), Vector3(sx * (gate_w * 0.5 + 0.32), 3.86, 0.0), frame_mat, gate_root)
+		_door_mesh(Vector3(gate_w + 1.12, 0.36, 0.62), Vector3(0.0, 3.62, 0.0), frame_mat, gate_root)
+		_door_mesh(Vector3(gate_w + 1.12, 0.22, 0.56), Vector3(0.0, 3.98, 0.0), frame_mat, gate_root)
+
+		# --- 门口提示文字 + 地面光圈（留在 DOOR_POS，和触发判定对齐）---
 		var lb := Label3D.new()
 		lb.text = "可通行"
 		lb.font = Fx.label_font()
@@ -555,49 +601,68 @@ func _build_doors() -> void:
 		lb.outline_size = 14
 		lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		lb.no_depth_test = true
-		lb.position = Vector3(0.0, DOOR_SPRITE_H + 0.35, 0.0)
+		lb.position = Vector3(0.0, DOOR_SPRITE_H + 1.25, 0.0)
 		root.add_child(lb)
 
 		var ring := MeshInstance3D.new()
 		var q := QuadMesh.new()
 		q.size = Vector2(2.6, 2.6)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = RING_TEX
-		mat.albedo_color = Color(1.0, 0.86, 0.4)
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var ring_mat := StandardMaterial3D.new()
+		ring_mat.albedo_texture = RING_TEX
+		ring_mat.albedo_color = Color(1.0, 0.86, 0.4)
+		ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		ring.mesh = q
-		ring.material_override = mat
+		ring.material_override = ring_mat
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ring.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
 		ring.position = Vector3(0.0, 0.07, 0.0)
 		root.add_child(ring)
 
 		_room_root.add_child(root)
-		_doors[dir] = {"sprite": sp, "label": lb, "mat": mat}
+		_doors[dir] = {"sprite": null, "gate": gate, "label": lb, "mat": mat, "ring_mat": ring_mat, "open": cleared_or_default()}
 
 
-## 根据当前房间是否已清空，刷新所有门的颜色和文字（开 = 金色「可通行」，关 = 暗红「已封锁」）
+func cleared_or_default() -> bool:
+	if dungeon == null:
+		return true
+	var room: Dictionary = dungeon.room_at(current_cell)
+	return bool(room.get("cleared", true))
+
+
+## 根据当前房间是否已清空，刷新所有门：开 = 金栅升起 + 金光「可通行」，关 = 铁栅落下 + 暗红「已封锁」
 func _update_doors() -> void:
 	var room: Dictionary = dungeon.room_at(current_cell)
-	var cleared: bool = room.get("cleared", true)
+	var cleared: bool = bool(room.get("cleared", true))
 	for dir in _doors.keys():
 		var d: Dictionary = _doors[dir]
-		var sp: Sprite3D = d["sprite"]
 		var lb: Label3D = d["label"]
-		var mat: StandardMaterial3D = d["mat"]
+		var mat: ShaderMaterial = d["mat"]
+		var ring_mat: StandardMaterial3D = d["ring_mat"]
+		var gate: Node3D = d["gate"]
+		var was_open: bool = bool(d.get("open", cleared))
 		if cleared:
-			sp.modulate = Color(1.0, 0.97, 0.88)
 			lb.text = "可通行"
 			lb.modulate = Color(1.0, 0.9, 0.55)
-			mat.albedo_color = Color(1.0, 0.86, 0.4, 0.95)
+			ring_mat.albedo_color = Color(1.0, 0.86, 0.4, 0.95)
+			mat.set_shader_parameter("base_color", Color(0.78, 0.62, 0.30))
+			mat.set_shader_parameter("glow_color", Color(1.0, 0.72, 0.30))
+			mat.set_shader_parameter("glow", 0.85)
+			if was_open != cleared or not gate.has_meta("settled"):
+				gate.set_meta("settled", true)
+				gate.visible = false          # 门开了：铁栅升起收进墙里
 		else:
-			sp.modulate = Color(0.38, 0.24, 0.24)
 			lb.text = "已封锁"
 			lb.modulate = Color(1.0, 0.45, 0.4)
-			mat.albedo_color = Color(1.0, 0.3, 0.26, 0.8)
+			ring_mat.albedo_color = Color(1.0, 0.3, 0.26, 0.8)
+			mat.set_shader_parameter("base_color", Color(0.34, 0.37, 0.48))
+			mat.set_shader_parameter("glow_color", Color(1.0, 0.25, 0.2))
+			mat.set_shader_parameter("glow", 0.12)
+			gate.visible = true
+			gate.position.y = 0.0
+		d["open"] = cleared
 
 
 # ================================================================ 房间内容
@@ -668,6 +733,7 @@ func _add_name_tag(e, text: String, color: Color, y: float) -> void:
 func _spawn_treasure() -> void:
 	var val: int = Economy.TREASURE_COINS
 	var root := Node3D.new()
+	# 3D 宝箱高台在 (0,0,-2.6)、宝箱顶约 2.4m：结晶浮在宝箱正上方 3.05m，走到高台前即可拾取
 	root.position = Vector3(0.0, 0.0, -2.6)
 	root.add_to_group("pickup")
 	root.set_meta("value", val)
@@ -682,7 +748,7 @@ func _spawn_treasure() -> void:
 	sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	sp.pixel_size = 0.007
 	sp.modulate = Color(1.0, 0.82, 0.35, 0.95)
-	sp.position = Vector3(0.0, 0.95, 0.0)
+	sp.position = Vector3(0.0, 3.05, 0.0)
 	root.add_child(sp)
 
 	var lb := Label3D.new()
@@ -694,7 +760,7 @@ func _spawn_treasure() -> void:
 	lb.modulate = Color(1.0, 0.86, 0.45)
 	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lb.no_depth_test = true
-	lb.position = Vector3(0.0, 2.2, 0.0)
+	lb.position = Vector3(0.0, 3.85, 0.0)
 	root.add_child(lb)
 
 	_room_root.add_child(root)

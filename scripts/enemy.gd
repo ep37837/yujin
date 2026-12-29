@@ -219,6 +219,9 @@ func _ready() -> void:
 
 ## 加载并挂载本种类的 3D 模型；返回 false 表示没有模型（调用方回退到 Sprite3D）
 func _setup_model() -> bool:
+	# 王国大 BOSS「堕落骑士」：用 3D 主角素体的黑甲版（角盔 / 肩甲 / 披风 / 发光巨剑）
+	if is_big_boss and display_name.contains("堕落骑士"):
+		return _setup_fallen_knight()
 	var path: String = MODEL_DIR + MODEL_NAMES[kind] + ".glb"
 	if not ResourceLoader.exists(path):
 		return false
@@ -250,6 +253,30 @@ func _setup_model() -> bool:
 				if a != null:
 					a.loop_mode = Animation.LOOP_LINEAR
 
+	return true
+
+
+## 堕落骑士：HeroModel 黑甲版，直接按 sprite_height 设定身高，不走 glb 归一化流程
+func _setup_fallen_knight() -> bool:
+	model_root = Node3D.new()
+	model_root.name = "Model"
+	add_child(model_root)
+	var hero := HeroModel.new()
+	hero.name = "FallenKnight"
+	model_root.add_child(hero)
+	hero.build({"armor_mode": true, "full_helm": true, "height": sprite_height})
+	model_inst = hero
+	anim_player = hero.ap
+	anim_map = {
+		"idle": "Idle", "move": "Jog_Fwd", "attack": "Punch_Cross",
+		"hurt": "Hit_Chest", "death": "Death01", "jump": "",
+	}
+	model_mats.clear()
+	for m in hero.mats:
+		model_mats.append(m)
+	_model_top_y = sprite_height
+	_model_normalized = true
+	_cur_anim = ""
 	return true
 
 
@@ -299,15 +326,20 @@ func _convert_materials(node: Node) -> void:
 		if mi.mesh != null:
 			for s in mi.mesh.get_surface_count():
 				var base_col := Color.WHITE
+				var tex: Texture2D = null
 				var src = mi.get_active_material(s)
 				if src is BaseMaterial3D:
 					base_col = (src as BaseMaterial3D).albedo_color
+					tex = (src as BaseMaterial3D).albedo_texture
 				var sm := ShaderMaterial.new()
 				sm.shader = MODEL_SHADER
 				sm.set_shader_parameter("base_color", base_col)
 				sm.set_shader_parameter("tint", Color.WHITE)
 				sm.set_shader_parameter("state_color", Color.WHITE)
 				sm.set_shader_parameter("glow", 0.0)
+				if tex != null:
+					sm.set_shader_parameter("use_texture", true)
+					sm.set_shader_parameter("albedo_tex", tex)
 				mi.set_surface_override_material(s, sm)
 				model_mats.append(sm)
 	for c in node.get_children():

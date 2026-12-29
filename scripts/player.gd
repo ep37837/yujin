@@ -82,6 +82,12 @@ var debug_aim: Variant = null
 @onready var shadow: MeshInstance3D = $Shadow
 const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
 
+# ---------- 3D 主角模型（真 3D 素体 + 金发 / 围巾 / 风衣 / 长剑，取代旧的 Sprite3D 纸片） ----------
+const HERO_HEIGHT: float = 2.35
+const HERO_YAW_OFFSET: float = 0.0      # 素体正面朝 +Z
+var hero: HeroModel = null
+var _hero_mode: String = "normal"
+
 
 func _ready() -> void:
 	hp = max_hp
@@ -90,6 +96,7 @@ func _ready() -> void:
 	add_to_group("player")
 	_setup_sprite()
 	_setup_shadow()
+	_setup_hero()
 	if weapon.is_empty():
 		equip_weapon("sword")
 	hp_changed.emit(hp, max_hp)
@@ -124,6 +131,29 @@ func _setup_sprite() -> void:
 func _setup_shadow() -> void:
 	shadow.mesh = make_shadow_mesh(1.4)
 	shadow.position = Vector3(0.0, 0.03, 0.0)
+
+
+## 装配 3D 主角模型；旧的 Sprite3D 留作空节点（隐藏），兼容场景结构
+func _setup_hero() -> void:
+	sprite.visible = false
+	hero = HeroModel.new()
+	hero.name = "HeroModel"
+	add_child(hero)
+	hero.build({"height": HERO_HEIGHT})
+	hero.position = Vector3(0.0, 0.0, 0.0)
+	hero.rotation.y = atan2(_facing.x, _facing.z) + HERO_YAW_OFFSET
+	_hero_mode = "normal"
+
+
+## 把朝向角度应用到 3D 模型（模型正面 +Z）
+func _face_hero(dir: Vector3) -> void:
+	if hero == null or dir.length() < 0.001:
+		return
+	hero.rotation.y = atan2(dir.x, dir.z) + HERO_YAW_OFFSET
+
+
+func _hero_flip() -> bool:
+	return _facing.x < 0.0
 
 
 static func make_shadow_mesh(size: float) -> QuadMesh:
@@ -170,7 +200,9 @@ func _physics_process(delta: float) -> void:
 		_dash_left = DASH_TIME
 		_dash_cd = dash_cooldown_max
 		_invuln = maxf(_invuln, DASH_TIME + 0.05)
-		dash_started.emit(global_position, _dash_dir, sprite.flip_h)
+		dash_started.emit(global_position, _dash_dir, _hero_flip())
+		if hero != null:
+			hero.play_oneshot("Roll", DASH_TIME + 0.16, 1.25)
 
 	if _dash_left > 0.0:
 		_dash_left = maxf(_dash_left - delta, 0.0)
@@ -183,20 +215,26 @@ func _physics_process(delta: float) -> void:
 	# ---------- 朝向（只根据水平分量左右翻面） ----------
 	if _dash_left <= 0.0 and dir.length() > 0.1:
 		_facing = dir.normalized()
-		if absf(_facing.x) > 0.15:
-			sprite.flip_h = _facing.x < 0.0
+		sprite.flip_h = _facing.x < 0.0
+		_face_hero(_facing)
+	# 3D 模型：移动 / 待机 切换跑步与站立动作；翻滚期间不打断
+	if hero != null and _dash_left <= 0.0:
+		hero.set_locomotion(dir.length() > 0.1)
 
 	# ---------- 受击 / 无敌帧 / 防御 / 防反的视觉反馈 ----------
+	var mode := "normal"
 	if _invuln > 0.0:
-		sprite.modulate = Color(0.75, 0.95, 1.0, 0.55)
+		mode = "invuln"
 	elif _hurt_flash > 0.0:
-		sprite.modulate = Color(1.0, 0.45, 0.45)
+		mode = "hurt"
 	elif is_guarding:
-		sprite.modulate = Color(0.55, 0.8, 1.05)
+		mode = "guard"
 	elif _counter_time > 0.0:
-		sprite.modulate = Color(1.0, 0.9, 0.55)
-	else:
-		sprite.modulate = Color.WHITE
+		mode = "counter"
+	sprite.modulate = _mode_color(mode)
+	if hero != null and mode != _hero_mode:
+		_hero_mode = mode
+		hero.set_state(mode)
 
 	# ---------- 攻击输入 ----------
 	if Input.is_action_just_pressed("ultimate") and energy >= MAX_ENERGY:
@@ -257,6 +295,16 @@ func _face(aim: Vector3) -> void:
 	_facing = aim
 	if absf(aim.x) > 0.15:
 		sprite.flip_h = aim.x < 0.0
+	_face_hero(aim)
+
+
+func _mode_color(mode: String) -> Color:
+	match mode:
+		"invuln": return Color(0.75, 0.95, 1.0, 0.55)
+		"hurt": return Color(1.0, 0.45, 0.45)
+		"guard": return Color(0.55, 0.8, 1.05)
+		"counter": return Color(1.0, 0.9, 0.55)
+	return Color.WHITE
 
 
 func _yaw_of(dir: Vector3) -> float:
@@ -297,6 +345,13 @@ func _do_normal() -> void:
 	var mult := counter_mult if is_counter else 1.0
 	var normal: Dictionary = weapon["normal"]
 	var kb_mult := 1.5 if is_counter else 1.0
+	# 3D 角色挥剑动作（连段三式轮换；长枪类武器用下劈）
+	if hero != null:
+		var atk_anims := ["Punch_Jab", "Punch_Cross", "Melee_Hook"]
+		var atk_name: String = atk_anims[_combo_idx % atk_anims.size()] if weapon_id == "sword" else "Punch_Cross"
+		if weapon_id == "hammer" or weapon_id == "staff":
+			atk_name = "Melee_Hook"
+		hero.play_oneshot(atk_name, clampf(0.92 / maxf(attack_speed, 0.5), 0.22, 0.45), 1.35)
 
 	match weapon_id:
 		"sword":
@@ -338,6 +393,8 @@ func _try_special() -> void:
 
 	var aim := _aim_dir()
 	_face(aim)
+	if hero != null:
+		hero.play_oneshot("Spell_Simple_Shoot", 0.36, 1.2)
 	var is_counter := _consume_counter()
 	var mult := counter_mult if is_counter else 1.0
 	var kb_mult := 1.5 if is_counter else 1.0
@@ -431,6 +488,11 @@ func _revive() -> void:
 	_death_tween = null
 	sprite.scale = Vector3.ONE
 	sprite.modulate = Color.WHITE
+	if hero != null:
+		hero.scale = Vector3.ONE * hero.model_scale
+		hero.rotation_degrees = Vector3.ZERO
+		hero.reset_visual()
+		_hero_mode = "normal"
 	hp_changed.emit(hp, max_hp)
 	Fx.popup(self, global_position, "浴火重生！", Color(1.0, 0.72, 0.3), 72)
 	Fx.ring_burst(self, Vector3(global_position.x, 0.05, global_position.z), 3.2, Color(1.0, 0.55, 0.25), 0.5, 0.4)
@@ -478,9 +540,15 @@ func _die() -> void:
 	is_guarding = false
 	velocity = Vector3.ZERO
 	sprite.modulate = Color.WHITE
+	if hero != null:
+		hero.play_death()
 	died.emit()
 	var tw := create_tween()
 	_death_tween = tw
 	tw.set_parallel(true)
 	tw.tween_property(sprite, "scale", Vector3(1.0, 0.12, 1.0), 0.28)
 	tw.tween_property(sprite, "modulate:a", 0.0, 0.35)
+	if hero != null:
+		# 3D 主角：倒地（沿 X 轴翻倒并轻微下沉）
+		tw.tween_property(hero, "rotation_degrees:x", 82.0, 0.32).set_ease(Tween.EASE_IN)
+		tw.tween_property(hero, "position:y", 0.18 * hero.model_scale, 0.32)
