@@ -263,25 +263,26 @@ func _run() -> void:
 	var c_battle: int = rp.get_child_count()
 	# 王国 = 王都（城镇）：战斗房有民宅 / 街灯 / 广场喷泉 / 市集摊
 	_check(rp.find_children("TownHouse*", "", true, false).size() >= 4, "王都战斗房北墙前一排王都民宅（>=4 栋）")
-	_check(rp.find_child("TownFountain*", true, false) != null, "王都战斗房（无北门）有广场喷泉")
-	_check(rp.find_children("TownLamp*", "", true, false).size() >= 4, "王都战斗房有街灯（>=4 盏）")
+	_check(rp.find_child("TownWell*", true, false) != null, "王都战斗房（无北门）有广场石砌水井")
+	_check(rp.find_child("TownFountain*", true, false) == null and rp.find_children("BoothLabel*", "", true, false).is_empty(), "王都场景已去掉现代喷泉与悬浮字小招牌")
+	_check(rp.find_children("TownLamp*", "", true, false).size() >= 4, "王都战斗房有木柱挂灯（>=4 盏）")
 	_check(rp.find_children("TownBooth*", "", true, false).size() >= 2, "王都战斗房前景有市集小摊（>=2 个）")
 	rp.apply("kingdom", "battle", true, ["N", "S"])
-	_check(rp.find_child("TownFountain*", true, false) == null and rp.find_children("TownHouse*", "", true, false).size() >= 4, "王都战斗房有北门时不摆喷泉、民宅照常（不挡门洞）")
+	_check(rp.find_child("TownWell*", true, false) == null and rp.find_children("TownHouse*", "", true, false).size() >= 4, "王都战斗房有北门时不摆石井、民宅照常（不挡门洞）")
 	rp.apply("kingdom", "treasure", false, [])
 	var p_treasure: int = rp.prop_count
 	var c_treasure: int = rp.get_child_count()
-	_check(rp.find_children("TownBooth*", "", true, false).size() >= 2 and rp.find_children("TownLamp*", "", true, false).size() >= 2, "王都宝箱房有特产/杂货小摊与街灯")
+	_check(rp.find_children("TownBooth*", "", true, false).size() >= 2 and rp.find_children("TownLamp*", "", true, false).size() >= 2, "王都宝箱房有杂货/果子小摊与木柱挂灯")
 	rp.apply("kingdom", "shop", false, [])
 	_check(is_zero_approx((rp.main_building() as Node3D).position.x), "商店无北门 → 摊位居中 x=0")
 	var c_sign: Label3D = rp.find_child("ShopSignLabel", true, false) as Label3D
 	_check(c_sign != null and c_sign.text == "王 都 集 市", "王都商店主摊招牌写「王都集市」")
-	_check(rp.find_children("TownBooth*", "", true, false).size() >= 2 and rp.find_children("TownLamp*", "", true, false).size() >= 4, "王都商店房 = 集市广场：另有面包坊/水果摊 + 4 盏街灯")
+	_check(rp.find_children("TownBooth*", "", true, false).size() >= 2 and rp.find_children("TownLamp*", "", true, false).size() >= 4, "王都商店房 = 集市广场：另有面包摊/果子摊 + 4 盏木柱挂灯")
 	rp.apply("kingdom", "shop", true, ["N", "S", "W"])
 	_check(is_equal_approx((rp.main_building() as Node3D).position.x, 4.6), "商店有北门 → 摊位 x=4.6 避让")
 	rp.apply("kingdom", "boss", false, ["S"])
-	_check(rp.find_children("TownTower*", "", true, false).size() >= 4, "王都 BOSS 房 = 王宫大门：巨门两侧 4 座圆塔")
-	_check(rp.find_children("TownLamp*", "", true, false).size() >= 4 and rp.find_children("TownBooth*", "", true, false).size() >= 2, "王都 BOSS 房有街灯与特产/兵器铺小摊")
+	_check(rp.find_children("TownTower*", "", true, false).size() >= 4, "王都 BOSS 房 = 王宫城门：巨门两侧 4 座石砌圆塔")
+	_check(rp.find_children("TownLamp*", "", true, false).size() >= 4 and rp.find_children("TownBooth*", "", true, false).size() >= 2, "王都 BOSS 房有木柱挂灯与特产/铁匠小摊")
 	var stairs: Node3D = rp.find_child("Stairs", true, false) as Node3D
 	_check(c_battle > 0 and c_treasure > 0 and p_battle > 12 and p_treasure > 12, "战斗/宝箱房生成大量 3D 模块件（%d / %d 件）" % [p_battle, p_treasure])
 	_check(rp.obstacle_points().size() > 0, "BOSS 房登记布景避让点")
@@ -306,7 +307,7 @@ func _run() -> void:
 				has_exit_frame = true
 		_check(has_exit_frame, "%s 回廊出口端有金色门框 + 门洞" % tid)
 		if tid == "kingdom":
-			_check(rp.find_children("TownHouse*", "", true, false).size() >= 12 and rp.find_children("TownLamp*", "", true, false).size() >= 6, "王国回廊 = 王都御道大街：两排民宅（>=12 栋）+ 街灯（>=6 盏）")
+			_check(rp.find_children("TownHouse*", "", true, false).size() >= 12 and rp.find_children("TownLamp*", "", true, false).size() >= 6, "王国回廊 = 王都石板大街：两排民宅（>=12 栋）+ 木柱挂灯（>=6 盏）")
 	rp.clear_props()
 	_check(rp.get_child_count() == 0 and rp.feature == "" and rp.prop_count == 0, "回廊布景也能被 clear_props 完整清空")
 	rp.queue_free()
