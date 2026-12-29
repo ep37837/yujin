@@ -5,7 +5,7 @@ const POOL: Array = [
 	{"id": "damage", "name": "锋利剑刃", "desc": "攻击力 +4"},
 	{"id": "attack_speed", "name": "迅捷出手", "desc": "攻击速度 +25%"},
 	{"id": "max_hp", "name": "强健体魄", "desc": "最大生命 +25，并恢复 25 点生命"},
-	{"id": "move_speed", "name": "轻盈战靴", "desc": "移动速度 +20"},
+	{"id": "move_speed", "name": "轻盈战靴", "desc": "移动速度 +0.5 米/秒"},
 	{"id": "range", "name": "长刃", "desc": "攻击范围 +18%"},
 	{"id": "lifesteal", "name": "吸血獠牙", "desc": "造成伤害的 15% 转化为生命"},
 	{"id": "dash_cd", "name": "疾风步", "desc": "闪避冷却 -0.15 秒"},
@@ -47,7 +47,7 @@ static func apply(player, id: String) -> void:
 			player.max_hp += 25.0
 			player.heal(25.0)
 		"move_speed":
-			player.move_speed += 20.0
+			player.move_speed += 0.5
 		"range":
 			player.attack_range_scale += 0.18
 		"lifesteal":

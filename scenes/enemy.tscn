@@ -3,17 +3,22 @@
 [ext_resource type="Script" path="res://scripts/enemy.gd" id="1_enemy"]
 [ext_resource type="Texture2D" path="res://assets/sprites/enemy_slime.png" id="2_slime"]
 
-[sub_resource type="CircleShape2D" id="CircleShape2D_default"]
-radius = 18.0
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_default"]
+height = 1.8
+radius = 0.45
 
-[node name="Enemy" type="CharacterBody2D"]
+[node name="Enemy" type="CharacterBody3D"]
 collision_layer = 4
 collision_mask = 1
 motion_mode = 1
 script = ExtResource("1_enemy")
 
-[node name="Sprite" type="Sprite2D" parent="."]
+[node name="Sprite" type="Sprite3D" parent="."]
 texture = ExtResource("2_slime")
 
-[node name="Collision" type="CollisionShape2D" parent="."]
-shape = SubResource("CircleShape2D_default")
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CylinderShape3D_default")
+
+[node name="Shadow" type="MeshInstance3D" parent="."]
+cast_shadow = 0

@@ -1,15 +1,14 @@
-extends Area2D
-## 敌人发射的弹幕：直线飞行，撞到玩家造成伤害，撞墙/岩石消失
+extends Area3D
+## 敌人发射的弹幕（2.5D）：在 XZ 平面上直线飞行，撞到玩家造成伤害，撞墙/岩石消失
 
-var direction: Vector2 = Vector2.RIGHT
-var speed: float = 260.0
+var direction: Vector3 = Vector3.RIGHT
+var speed: float = 6.5                       # 米/秒（原 260 像素/秒）
 var damage: float = 8.0
 var lifetime: float = 4.0
 
 
 func _ready() -> void:
 	body_entered.connect(_on_body_entered)
-	rotation = direction.angle()
 
 
 func _physics_process(delta: float) -> void:

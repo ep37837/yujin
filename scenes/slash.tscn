@@ -3,17 +3,24 @@
 [ext_resource type="Script" path="res://scripts/slash.gd" id="1_slash"]
 [ext_resource type="Texture2D" path="res://assets/sprites/slash.png" id="2_tex"]
 
-[sub_resource type="CircleShape2D" id="CircleShape2D_slash"]
-radius = 34.0
+[sub_resource type="SphereShape3D" id="SphereShape3D_slash"]
+radius = 0.85
 
-[node name="Slash" type="Area2D"]
+[node name="Slash" type="Area3D"]
 collision_layer = 8
 collision_mask = 4
 script = ExtResource("1_slash")
 
-[node name="Sprite" type="Sprite2D" parent="."]
+[node name="Sprite" type="Sprite3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.9, 0.9, 0)
 texture = ExtResource("2_tex")
+modulate = Color(1, 1, 1, 0.95)
+billboard = 1
+alpha_cut = 1
+shaded = false
+double_sided = true
+pixel_size = 0.027
 
-[node name="Collision" type="CollisionShape2D" parent="."]
-position = Vector2(36, 0)
-shape = SubResource("CircleShape2D_slash")
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.9, 0.7, 0)
+shape = SubResource("SphereShape3D_slash")

@@ -1,5 +1,5 @@
 extends SceneTree
-## 开发自检脚本：自动启动游戏、模拟战斗并截图，保存到系统临时目录。
+## 开发自检脚本（2.5D）：自动启动游戏、模拟战斗并截图，保存到系统临时目录。
 ## 用法（项目根目录下）：
 ##   godot --path . -s res://tools/screenshot.gd
 
@@ -30,14 +30,17 @@ func _run() -> void:
 			best = d
 			nearest = e
 	if nearest != null:
-		var dir: Vector2 = (nearest.global_position - player.global_position).normalized()
+		var dir: Vector3 = nearest.global_position - player.global_position
+		dir.y = 0.0
+		dir = dir.normalized()
 		player._facing = dir
-		player.attack_requested.emit(player.global_position + dir * 10.0, dir.angle(), player.damage, player.attack_range_scale)
+		var yaw: float = atan2(-dir.z, dir.x)
+		player.attack_requested.emit(player.global_position + dir * 0.25, yaw, player.damage, player.attack_range_scale)
 	await process_frame
 	await process_frame
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png(out_dir.path_join("dungeon_echo_battle.png"))
-	print("SHOT battle -> ", out_dir.path_join("dungeon_echo_battle.png"))
+	root.get_texture().get_image().save_png(out_dir.path_join("ember_battle.png"))
+	print("SHOT battle -> ", out_dir.path_join("ember_battle.png"))
 
 	# 直接打开三选一强化面板并截图（面板要等 0.45 秒计时器结束才出现）
 	main._open_reward()
@@ -45,8 +48,8 @@ func _run() -> void:
 	for i in 4:
 		await process_frame
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png(out_dir.path_join("dungeon_echo_reward.png"))
-	print("SHOT reward -> ", out_dir.path_join("dungeon_echo_reward.png"))
+	root.get_texture().get_image().save_png(out_dir.path_join("ember_reward.png"))
+	print("SHOT reward -> ", out_dir.path_join("ember_reward.png"))
 
 	# 第 5 层 Boss 战画面
 	main.hud.hide_reward()
@@ -56,7 +59,7 @@ func _run() -> void:
 	for i in 75:
 		await process_frame
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png(out_dir.path_join("dungeon_echo_boss.png"))
-	print("SHOT boss -> ", out_dir.path_join("dungeon_echo_boss.png"))
+	root.get_texture().get_image().save_png(out_dir.path_join("ember_boss.png"))
+	print("SHOT boss -> ", out_dir.path_join("ember_boss.png"))
 
 	quit()
