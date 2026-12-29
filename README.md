@@ -1,6 +1,6 @@
 # 余烬
 
-一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），移动与战斗判定都在 XZ 水平面上进行。**局内房间已整体改成真 3D**：36×19m 大房间的地板/墙体/柱子/火把/宝箱高台/商店摊位/BOSS 巨门全部是带体积与阴影的 3D 模型（KayKit Dungeon CC0 模块件 + 统一手绘墨线赛璐璐 shader），主角是 3D 模型（`HeroModel`，金发 + 猩红围巾 + 深蓝风衣），小怪是 3D 模型，大 BOSS「王国·堕落骑士」是黑甲角盔 3D 模型（见「局内场景」一节）。
+一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），移动与战斗判定都在 XZ 水平面上进行。**局内房间已整体改成真 3D**：36×19m 大房间的地板/墙体/柱子/火把/宝箱高台/商店摊位/BOSS 巨门全部是带体积与阴影的 3D 模型（KayKit Dungeon CC0 模块件 + 统一手绘墨线赛璐璐 shader），主角是 `HeroArt` 程序化高精度 3D 模型（金发 + 猩红破围巾 + 深蓝金边风衣），怪物是 `MonsterArt` 按 5 大层 × 5 类逐层建模的 25 种 3D 造型，大 BOSS「王国·堕落骑士」是黑甲角盔 3D 模型；地面为程序化手绘石板（`paving.gdshader`），王都大层按中世纪都城搭景（见「怪物 3D 模型」「局内场景」两节）。
 一局流程：**主菜单 → 局外营地**（5 层营地，和 5 个大层一一对应；可和 NPC 互动成长、在商店买武器、用传送石碑在已打通的层间传送、走进「远征之门」出征）→ 开局五选一武器 → 每个「小层」是一张以撒式网格房间地图（5~8 间房，右上角小地图）→ 清空战斗房开门、逛商店/宝箱房 → 打到最深处 BOSS 房 → 三选一**海克斯**（蓝/紫/金三档，每格可刷新一次）→ 下一小层；每 3 个小层进入下一个大层，5 个大层依次为王国、精灵之森、矮人国、女巫谷、魔王城，打完魔王城大 BOSS 即通关。每局结束（死亡 / 通关 / 暂停中返回营地）本局剩余金币会存入营地，进度的读写见下方「存档与局外营地（E 部分）」。
 
 ![主菜单](docs/screenshots/title.png)
@@ -24,7 +24,7 @@
 | 防御 | 按住 `L` | 移速降低，**只能挡蓝光攻击**，挡下后进入「防反」 |
 | 大招 | `U`（能量满 100 时可用） | 清空能量，释放武器专属大招 |
 | 闪避 | `空格` | 带无敌帧，可躲红光 / 蓝光，但没有收益 |
-| 过门 | 走到发光的石门前 | 房间清空（或本来没怪）才能通过；站在门边自动切到相邻房间 |
+| 过门 | 走到发光的石门前 | 房间清空（或本来没怪）才能通过；站在门边会先穿过一条当前大层风格的主题回廊，走到回廊尽头再进入相邻房间 |
 | 拾取 / 购买 | 走近宝箱结晶 / 商店商品 | 宝箱结晶自动拾取；商店金币够就自动购买 |
 | 选择武器 / 海克斯 | 鼠标点击卡片（或「选择这张牌」按钮），或按 `1 ~ 5` / `1 ~ 3` | 海克斯面板上点「刷新（剩 1 次）」把这一格换一次 |
 | 死亡 / 通关后重新开始 | 点击按钮，或按 `R` | 回到开局五选一武器 |
@@ -35,26 +35,23 @@
 
 ## 已实现的肉鸽要素
 
-### 怪物 3D 模型（美术实验 · 暂定占位）
+### 怪物 3D 模型（MonsterArt · 5 大层 × 5 类逐层建模）
 
-怪物外观已经从「永远正对相机的 `Sprite3D` 纸片」换成了 **真正带骨骼动画的 3D 模型**（`.glb`），可以转向、有体积、有动作。当前这 5 个只是**暂定占位模型**（用来跑通流程，后面会大改）：小怪来自 Quaternius《Ultimate Monsters》CC0 包（`slime` 粉史莱姆 / `bat` 小鸟 Birb / `mage` 巫师 / `brute` 兽人），大 BOSS 先用包里的飞行恶魔占位，后续再换成 AI 生成的专属模型。
+怪物外观全部是**程序化搭建的真 3D 模型**（`scripts/monster_art.gd`，`class_name MonsterArt`，`enemy.gd :: _setup_custom_monster()` 接入）：不再使用 Quaternius glb 占位，而是按「大层主题 × 怪物种类」生成 5×5 = 25 种符合该层设定的专属造型——每只由多件带体积的部件拼出（头 / 躯干 / 四肢 / 武器 / 披风 / 翅膀 / 角 / 发光核心等），面向 +Z、脚底 y=0，并在模型内用 `AnimationPlayer` 生成 idle / move / attack / hurt / death 动作；体型按 `sprite_height` 自动缩放，小 BOSS / 大 BOSS 放大倍率照旧。第 1 层大 BOSS 仍由 `enemy.gd :: _setup_fallen_knight()` 生成黑甲「王国·堕落骑士」（`HeroModel` 装甲版），其余 4 层大 BOSS 在 MonsterArt 内各有专属造型。
 
-| 怪物 | 占位模型 | 自动匹配的动作（glb 自带） |
-|---|---|---|
-| 史莱姆 SLIME | Pink Slime | Idle / Walk / Bite_Front / HitRecieve / Death |
-| 蝙蝠 BAT | Birb | 同上 |
-| 法师 MAGE | Wizard | 同上 |
-| 蛮兽 BRUTE | Orc Enemy | 同上 |
-| BOSS | Demon（占位） | Flying_Idle / Fast_Flying / Punch / HitReact / Death |
+| 大层 | 史莱姆 | 蝠 | 法师 | 暴徒（小 BOSS） | 大 BOSS |
+|---|---|---|---|---|---|
+| 王国·王都 | 城沟泥史莱姆（吞了卫兵头盔与盾牌残片） | 钟楼石像鬼蝠 | 宫廷叛逃法师（王室蓝金袍 + 蓝晶法杖） | 叛军重甲兵（壶盔红缨 + 巨战锤） | 王国·堕落骑士（黑甲角盔） |
+| 精灵之森 | 树液史莱姆（琥珀树脂 + 落叶蘑菇） | 森灵毒蛾 | 森林祭司（鹿角 + 树叶披肩） | 荆棘树精（枯枝冠 + 藤蔓棘臂） | 腐化古树妖 |
+| 矮人国 | 熔渣史莱姆（黑曜矿渣 + 熔岩裂缝） | 矿洞火蝠 | 符文铁匠（牛角盔 + 橙胡子 + 符文战锤） | 矮人守卫长（宽厚板甲 + 圆盾） | 熔炉巨像 |
+| 女巫谷 | 毒雾史莱姆（紫沼毒泥 + 小尖帽） | 夜魇蝠（翅上弦月纹） | 女巫（大弯尖帽 + 月牙紫晶法杖） | 缝线魔像（拼布巨怪 + 缝衣针巨剑） | 女巫女王 |
+| 魔王城 | 烬火魔史莱姆（焦黑熔泥 + 双角 + 余烬裂纹） | 炼狱魔蝠 | 魔殿咒术师（黑红兜帽 + 公羊角 + 骷髅法杖） | 魔王近卫（黑曜重甲 + 余烬巨剑） | 魔王·烬灭之主 |
 
-![五种怪物模型展示](docs/screenshots/model_showcase.png)
+![5 大层 × 5 类怪物图鉴（每行一个大层，每列 史莱姆 / 蝠 / 法师 / 暴徒 / 大 BOSS）](docs/screenshots/model_showcase.png)
 
-- **文件约定**：`assets/models/enemies/{slime,bat,mage,brute,boss}.glb`，与 `enemy.gd` 的 `Kind` 枚举顺序一一对应。替换时**同名覆盖**即可；删掉某个 glb 就自动回退到 `assets/sprites/` 里的原贴图。
-- **尺寸自动归一化**：进战后 `enemy.gd :: _normalize_model()` 读 `assets/models/enemies/model_fit.json`（由 `tools/model_fit.gd` 正交渲染 + 像素包围盒标定得到，能正确处理蒙皮后的真实大小），把模型最长边对齐到 `sprite_height`、脚底贴地、左右居中；小 BOSS / 大 BOSS 的放大倍率照旧生效。**换了新 glb 后跑一次 `tools/model_fit.gd` 重新标定**（没标定数据时会退回引擎包围盒估算，尺寸可能不准）。
-- **动作状态机**：`enemy.gd :: _build_anim_map()` 按动画名后缀自动匹配 `idle / move / attack / hurt / death`（按名字包含 Idle、Walk 或 Fast_Flying、Bite_Front／Punch／Headbutt、HitRecieve／HitReact、Death 来认，新模型按这个命名即可）；没有动画的静态模型也能用（会静止显示）。受击播放受击动作 0.22 秒，死亡播放死亡动作并压扁消失。
-- **朝向**：模型会绕 Y 轴平滑转向玩家（冲撞 / 跃击时面向出招方向），不再永远正对相机。
-- **统一着色（手绘化）**：`assets/shaders/enemy_model.gdshader` 替换模型原材质——保留每个部位原本的底色，再乘主题染色 `tint` 和状态色；受击闪白、红/蓝蓄力脉冲通过叠加自发光实现，和原来 `Sprite3D` 的 `modulate` 视觉语言一致（红/蓝光预警照样好认）。并加了轮廓墨边（`ink=0.78`，视线侧面压成墨色）+ 两阶赛璐璐明暗（`shade_floor=0.66`），让暂定怪物模型不那么像光滑塑料，和粗黑墨线手绘场景更统一（模型本身仍是临时占位，之后大改）。
-- **调试工具**：`tools/model_showcase.gd` 把五种怪物并排摆出来截图（就是上面这张图）；`tools/model_fit.gd` 重新生成尺寸标定。
+- **着色与状态**：所有部件走 `assets/shaders/enemy_model.gdshader`（轮廓墨边 + 两阶赛璐璐明暗 `shade_floor=0.72` + 受击闪白 + 红/蓝蓄力脉冲）；`enemy.gd :: _update_visual()` 对 `MonsterArt` 把主题染色软化为 `Color.WHITE.lerp(tint, 0.38)`、状态色直接用原色，避免二次乘色过暗。
+- **旧 glb 仅作回退**：`assets/models/enemies/{slime,bat,mage,brute,boss}.glb`（Quaternius《Ultimate Monsters》CC0 占位）仍留在库里；只有 MonsterArt 加载失败时才回退旧 glb / `Sprite3D` 贴图，`tools/model_fit.gd` 与 `model_fit.json` 也只为旧 glb 保留。
+- **调试工具**：`tools/model_showcase.gd` 把 5 大层 × 5 类怪物排成 5×5 图鉴渲染到 `docs/screenshots/model_showcase.png`（每行一个大层，`en.setup(kind, floor_num, opts)` 逐只摆出）。
 
 ### 关卡结构（C 部分）
 
@@ -99,15 +96,15 @@
 
 ### 局内场景：全 3D 房间 + 手绘墨线赛璐璐（5 大层 × 4 房型）
 
-局内房间已整体改成**真 3D**：地板、墙体、门洞、柱子、火把、宝箱高台、商店摊位、BOSS 巨门与阶梯全部是带体积和阴影的 3D 模型（`scripts/room_props.gd`，节点 `RoomDiorama`），统一套 `ModelStyle` 的手绘墨线 + 两阶赛璐璐着色器（`assets/shaders/toon_ink.gdshader`），相机仍是 `(0, 21.2, 13.24)` / `-58°` / `fov 46` 的斜俯视视角，房间 36×19m。旧 2D 手绘底图、手绘立牌已隐藏不再显示（素材暂留，不再参与渲染）。
+局内房间已整体改成**真 3D**：地板、墙体、门洞、柱子、火把、宝箱高台、商店摊位、BOSS 巨门与阶梯全部是带体积和阴影的 3D 模型（`scripts/room_props.gd`，节点 `RoomDiorama`），统一套 `ModelStyle` 的手绘墨线 + 两阶赛璐璐着色器（`assets/shaders/toon_ink.gdshader`），相机仍是 `(0, 21.2, 13.24)` / `-58°` / `fov 46` 的斜俯视视角，房间 36×19m。地面已换成程序化手绘石板（`assets/shaders/paving.gdshader`），并做了 2× MSAA / 1.15× 超采样 / 各向异性过滤 / 4096 阴影 / 着色器反锐化等清晰度强化。旧 2D 手绘底图、手绘立牌已隐藏不再显示（素材暂留，不再参与渲染）。
 
 ![5 大层 × 4 房型局内实机场景总览（从上到下：王国 / 精灵之森 / 矮人国 / 女巫谷 / 魔王城；从左到右：战斗 / 宝箱 / 商店 / 最终BOSS）](docs/screenshots/scene_overview.jpg)
 
-- **建模素材（`assets/models/kk/dungeon/`，63 个 `.glb`）**：KayKit Dungeon Remastered（CC0）模块化地牢件——地砖（大砖 + 2m 拼花小砖 / 木地板）、北墙/东西墙（带真实门洞）、柱廊、壁挂火把、火盆、旗帜、拱墙、宝箱、圆台、摊位顶棚、阶梯、巨门等。
+- **建模素材（`assets/models/kk/dungeon/`，63 个 `.glb`）**：KayKit Dungeon Remastered（CC0）模块化地牢件——北墙/东西墙（带真实门洞）、柱廊、壁挂火把、火盆、旗帜、拱墙、宝箱、圆台、摊位顶棚、阶梯、巨门等。
 - **4 种房型布局（`scripts/room_props.gd`）**：
-  - **战斗 / 起点房**：石砖拼花地板 + 6 支壁挂火把 + 两侧装饰柱/石柱 + 火盆（障碍点）+ 角落木桶木箱 + 北墙战旗。
+  - **战斗 / 起点房**：程序化石板地 + 中央 12×8m 小石板拼花框 + 6 支壁挂火把 + 两侧装饰柱/石柱 + 火盆（障碍点）+ 角落木桶木箱 + 北墙战旗。
   - **宝箱房**：双层圆台（金边）+ 放大金宝箱 `(0, -2.6)` + 红金礼毯 + 壁龛拱墙 + 暖色补光；余烬结晶悬在宝箱上方。
-  - **商店房**：木地板（王国为露天石板地）+ 红金地毯 + 带雨棚的杂货摊（四柱 + 条纹顶棚 + 「杂货铺」招牌；王国写「王都集市」，顶棚换暗酒红 + 原色亚麻旧布）+ 灯笼暖光 + 两张展示桌；有北门时摊位右移让开通道。
+  - **商店房**：石板地（王国为暖调集市小石板，中央 11×7m 拼花）+ 红金地毯 + 带雨棚的杂货摊（四柱 + 条纹顶棚 + 「杂货铺」招牌；王国写「王都集市」，顶棚换暗酒红 + 原色亚麻旧布）+ 灯笼暖光 + 两张展示桌；有北门时摊位右移让开通道。
   - **BOSS 房**：红金长毯 + 阶梯 + 北墙巨门（暗红补光）+ 大号战旗 + 断剑盾 + 4 个火盆 + 前柱。
 - **王国大层 = 王都（王国都城 / 中世纪城镇）**：王国的 4 种房型和回廊全部按「中世纪城镇都城」而不是地下城来搭，由 `room_props.gd` 里的王都构件程序化生成（与 KayKit 件同一套 `toon_ink` 墨线赛璐璐材质），材料与配色走土黄旧灰泥、深色老木、旧瓦、原色亚麻与酒红：
   - 半木构民宅 `_town_house`：石基座 + 压暗的土黄灰泥墙 + 深色木构架（四角立柱/上下横梁/腰梁/正面斜撑/两根竖向木骨）+ 石框竖木板门与铁环门把 + 暖光窗与木窗板花箱 + **双坡人字顶**（三棱柱 `PrismMesh`，屋脊沿面宽、南坡大屋面正对镜头；茅草 `CAPITAL_THATCH` / 旧木瓦 `CAPITAL_SHINGLE` / 旧石板 `CAPITAL_SLATE` / 旧陶瓦 `CAPITAL_TERRA` 轮换）+ 屋脊压木 + 前后山墙灰泥三角与木构架（底梁/中柱/人字斜撑）+ 石烟囱；两侧山墙也有暖光窗。
@@ -117,15 +114,19 @@
   - **宝箱房**：北墙皇家蓝金旗 + 礼毯两侧木柱挂灯 + 前景「杂货」「果子」小摊。
   - **商店房**：露天石板广场 + 「王都集市」主摊（顶棚为暗酒红 + 原色亚麻旧布条纹，不用亮红白）+ 亚麻「面包」/ 赭黄「果子」小摊 + 4 盏木柱挂灯。
   - **BOSS 房（王宫大门）**：巨门两侧 4 座石砌圆塔（2 大 2 小，暗石板/旧木瓦锥顶）+ 北墙顶城垛 + 近门皇家蓝旗 + 4 盏木柱挂灯 + 前景「杂货」「兵器」小摊；王都巨门不再被 1.42 倍 tint 洗白。
-- **大层差异**：`THEME_STYLE` 为 5 大层各配一套石材/地板/木料/强调色/金色/火光/战旗与灯光颜色（王国蓝灰暗金 / 精灵苔藓绿 / 矮人暖铜 / 女巫蓝紫 / 魔王暗红黑曜），20 张实机拼图见上方总览。**王国大层已按「王都」做城镇专属建模（见上）**；其余 4 大层目前仍是同一套 3D 房间换配色，专属建筑待逐层做差异化建模。
+- **大层差异**：`THEME_STYLE` 为 5 大层各配一套石材/木料/强调色/金色/火光/战旗与灯光颜色，石板地另由 `_paving_palette()` 给每层一套低饱和绝对配色（王都冷灰蓝 / 精灵苔绿 / 矮人暖砂岩 / 女巫灰紫 / 魔王暗红黑曜），20 张实机拼图见上方总览。**王国大层已按「王都」做城镇专属建模（见上）**；其余 4 大层目前仍是同一套 3D 房间换配色，专属建筑待逐层做差异化建模。
 - **房间之间的主题回廊（不再直接传送）**：房间清空后走到门边 → 先进入一条 7.6m 宽、约 19m 长的真 3D 回廊（`room_props.gd::build_corridor(theme_id)` 复用同一套舞台坐标重建布景，原房间的门/宝箱/商品暂时隐藏）；主角**自动沿红毯向前走**（`player.gd::set_auto_walk`，约 2 秒 / 6.6 m/s，期间不响应攻击与闪避），走到回廊尽头的金色门框处才 `_finish_corridor()` → `_enter_room(next_cell, dir)` 进入下一间房并恢复手动操作。HUD 提示「穿过××回廊 · 前往下一间房…」。
   - 回廊按大层主题换装：地面（王国/矮人/女巫/魔王的石砖，精灵的苔土）、两侧 5 段墙 + 柱 + 壁挂火把（主题火色）、中央长毯 + 金色滚边（主题强调色）、入口/出口各 3 段横墙与 `wall_doorway` 门洞、出口金色门框、4 面主题战旗，外加各层专属摆件（精灵杂草丛 + 木桶烛台 + 敞窗拱墙、矮人酒桶木箱 + 圆窗、女巫烛台烛架 + 铁栏窗、魔王残垣碎石 + 断剑盾 + 裂墙）；其余 4 层回廊两侧再铺一层暗色遗迹（断墙 / 柱 / 碎石剪影）把外围填成「废墟里的通道」。
   - **王国回廊 = 王都御道大街**：不挂壁挂火把，两侧不再是暗色废墟，而是两排 10 栋人字顶半木构亮窗民宅 + 第二排 6 栋压暗远景屋顶 + 2 座石砌角楼，街道两侧 8 盏木柱挂灯，上空横跨 3 串褪色呢布彩旗；中央为褪色暗绯红旧呢毯 + 金色滚边 + 出口金门框不变，仍只登记 0 避让点自动行走。
   - 截图：`tools/corridor_gallery.gd`（开窗口，5 大层各进一次回廊截图到 `%TEMP%/ember_corridors/`，5/5 核对通过）；总览 `docs/screenshots/corridor_overview.jpg`（左→右：王国 / 精灵之森 / 矮人国 / 女巫谷 / 魔王城）。
 - **真 3D 门**：`main.gd::_build_doors()` 在 `_room_root` 下按 `_door_gate_pose()` 建 `Gate_<dir>`：7 根竖栅 + 3 道横梁 + 石质门柱/横梁。封锁时铁栅关闭并泛暗红光；清房后铁栅隐藏、地面光圈与文字变金。宝箱结晶抬高到宝箱顶上方（局部 y=3.05）。
-- **光照（`main.gd::_setup_stage()` 与 `tools/room_preview.gd` 同步）**：方向光 `(-50°, -32°)`、能量 1.18、暖白 `(1.0, 0.93, 0.84)`；WorldEnvironment 环境光 `(0.50, 0.56, 0.78)` × 0.44；暗角强度 0.34。
-- **3D 主角（`scripts/hero_model.gd`，`class_name HeroModel`）**：素体 `assets/models/hero2/male.glb` + 动作库 `anim1.glb / anim2.glb` 重定向到 `Body/Armature/Skeleton3D`，`assets/shaders/hero_model.gdshader` 做手绘分区着色；`player.gd` 已隐藏旧 `Sprite3D`，改为朝向转向 + Idle/Jog/攻击/特攻/翻滚/受击/死亡动画与无敌/受击/格挡状态着色，身高 `HERO_HEIGHT = 2.35m`。**建模精细化（第二轮）**：头部改分束金发——发帽 + 后脑 5 束 + 两侧鬓发/侧后发 + 头顶 5 束主发与 4 束加密细发 + 发际线 8 束参差短刘海 + 前移下压的交错斜刘海（遮住额头、不挡眉眼）+ 头骨两道褶皱布卷围巾（只遮嘴）+ 琥珀色虹膜/深色瞳孔；上身加开襟风衣外壳 `CoatTorso`（金色前襟边）与收腰段 `CoatWaist` 接腰带、上臂袖筒 + 袖口金环、双排扣翻领/肩章/斜挎皮带铜扣、前臂护腕、小腿靴口翻边；下摆为带褶喇叭风衣壳 `CoatSkirt` + 暗金滚边 + 前襟两道包边 + 后摆开衩 + 腰带方扣 + 右胯皮包，身后动态长飘带（3 列破边布带）；佩剑为菱形截面收腰剑身 + 发光血槽 + 弧形收尖护手（端头圆球 + 中心宝石）+ 缠绳握柄 + 绕绳环 + 剑首。近景见 `docs/screenshots/hero_closeup.png`。
-- **3D 大 BOSS「王国·堕落骑士」（`enemy.gd::_setup_fallen_knight()` + `HeroModel.build({"armor_mode": true, "full_helm": true})`）**：**精细化（第二轮）**为圆顶盔 + 盔脊 + V 形护额/护鼻/护颊/护颚 + 黑眼缝 + 发光红眼 + 三束红缨 + 光滑弧形弯角（金箍）+ 护颈圈 + 弧面胸甲（中脊 + 发光菱形徽记）+ 背甲/肩胛板 + 腹甲腰裙 `Fauld` + 层叠双片弧甲肩甲（暗金饰条 + 尖刺 + 披风扣）+ 5 列破边动态披风（贴背垂落到膝后，不再横飘）+ 暗红开衩战裙 + 6 片钢制腰甲（金铆钉）+ 上臂甲/前臂甲（肘刺）/大腿甲/大护膝/胫甲（金环）+ 菱形剑身发光符刃巨剑；小怪仍是 `assets/models/enemies/*.glb`（Quaternius CC0 占位）+ `enemy_model.gdshader` 手绘描边。
+- **光照与清晰度（`main.gd::_setup_stage()` + `project.godot [rendering]`）**：方向光 `(-50°, -32°)`、能量 1.30、暖白 `(1.0, 0.95, 0.88)`、4 级级联阴影（`SHADOW_PARALLEL_4_SPLITS`，最远 55m，软阴影模糊 1.1）；环境光 `(0.60, 0.64, 0.78)` × 0.56；暗角 0.34。`project.godot` 开 `msaa_3d=1`（2× MSAA）、去色带、3D 各向异性过滤、4096 方向阴影、软阴影质量 3、`scaling_3d/scale=1.15` 超采样；`toon_ink.gdshader` 采样器改线性 mipmap 各向异性 + 4 邻域反锐化 `sharpen=0.55`，`ModelStyle` 默认明暗 floor 0.68。
+- **场景模型精细化（第三轮）**：
+  - **程序化石板地（`assets/shaders/paving.gdshader`）**：全程序化 Voronoi 多边形石板（主石 0.86m、中央拼花 0.50~0.58m、回廊 0.88m），`fwidth` 抗锯齿的墨线石缝、石面云斑、倒角暗部 + 内缘高光、磨损斑点；支持 `moss` 苔藓与 `ember`/`ember_color` 裂隙余烬发光。`room_props.gd :: _paving_palette()` 给每层一套低饱和绝对配色（王都冷灰蓝石 + 暖灰石、精灵苔绿 + 高苔藓、矮人暖砂岩 + 零星炉火裂隙、女巫灰紫 + 紫魔光、魔王暗红石 + 高余烬裂隙）；`_build_floor()` 整块 38.6×20.8m 石板 + 按房型铺中央拼花（Battle/Start 12×8、Boss 16×11、Shop 11×7、Treasure 9×12m）并加压边石框；回廊地面同为 8.5×20.6m 程序化石板。
+  - **王都骑士王纪念石像（`room_props.gd :: _town_statue`）**：约 3.5m 高——三层石基座 + 四角壁柱 + 凹嵌铜盾十字纹章牌；石披风 3 片带褶、胫甲铁靴膝甲、7 片板甲战裙、胸甲棱线 + 铜盾徽、双层肩甲、双臂握十字巨剑拄地、护鼻头盔 + 眼缝护颊 + 六齿铜王冠，青苔石裂风化；摆进王都战斗 / 宝箱 / BOSS 房两侧（x≈±15.8~16.2）并登记障碍点，作为都城地标。
+  - **贴图与边缘锐化**：`toon_ink.gdshader` 采样器改 `filter_linear_mipmap_anisotropic` + 4 邻域反锐化 `sharpen=0.55`、默认 `shade_floor=0.68`；`model_style.gd` 默认明暗 0.68；`enemy_model.gdshader` `shade_floor=0.72`；`project.godot` 清晰度设置见下条「光照与清晰度」。
+- **3D 主角（`scripts/hero_model.gd` + `scripts/hero_art.gd`，`class_name HeroModel` / `HeroArt`）**：`HeroModel` 保留 `assets/models/hero2/` 的骨架与 `anim1.glb / anim2.glb` 动作库（重定向到 `Body/Armature/Skeleton3D`）；外观在第三轮由 `HeroArt` 重新做**全程序化高精度建模**（不再使用素体网格，只借骨架驱动）：所有部件先在 T 姿态模型空间造型，再用 `BoneAttachment3D` 刚绑到对应骨骼随动作运动。定稿金发分束（发帽 + 后脑 5 束 + 鬓发/侧后发 + 头顶主发 + 加密细发 + 参差刘海与交错斜刘海）、琥珀虹膜、只遮嘴的双层褶皱围巾 + 身后 3 列破边动态长飘带、深蓝金边风衣（开襟外壳 / 收腰 / 双排扣翻领 / 肩章 / 斜挎皮带铜扣 / 护腕 / 喇叭下摆 / 后摆开衩 / 腰带方扣 / 右胯皮包）、长靴手套、祖传长剑（菱形剑身 + 发光血槽 + 弧形护手宝石 + 缠绳握柄 + 剑首）；`assets/shaders/hero_model.gdshader` 做手绘分区着色；`player.gd` 已隐藏旧 `Sprite3D`，改为朝向转向 + Idle/Jog/攻击/特攻/翻滚/受击/死亡动画与无敌/受击/格挡状态着色，身高 `HERO_HEIGHT = 2.35m`。近景见 `docs/screenshots/hero_closeup.png`。
+- **3D 大 BOSS「王国·堕落骑士」（`enemy.gd::_setup_fallen_knight()` + `HeroModel.build({"armor_mode": true, "full_helm": true})`）**：**精细化（第二轮）**为圆顶盔 + 盔脊 + V 形护额/护鼻/护颊/护颚 + 黑眼缝 + 发光红眼 + 三束红缨 + 光滑弧形弯角（金箍）+ 护颈圈 + 弧面胸甲（中脊 + 发光菱形徽记）+ 背甲/肩胛板 + 腹甲腰裙 `Fauld` + 层叠双片弧甲肩甲（暗金饰条 + 尖刺 + 披风扣）+ 5 列破边动态披风（贴背垂落到膝后，不再横飘）+ 暗红开衩战裙 + 6 片钢制腰甲（金铆钉）+ 上臂甲/前臂甲（肘刺）/大腿甲/大护膝/胫甲（金环）+ 菱形剑身发光符刃巨剑；其余 4 层大 BOSS 与全部小怪见上「怪物 3D 模型（MonsterArt）」。
 - **自检与截图**：`tools/art_test.gd`（无头 303 项（含 5 大层回廊建模 + 王都城镇构件断言）：3D 素材/描边 shader/配色/冷启动/相机/主角配件与动画/5 层×4 房型/3D 门/堕落骑士/独立 RoomDiorama/史莱姆模型）；`tools/scene_gallery.gd`（开窗口，5 大层 × 4 房型逐个进房截图到 `%TEMP%/ember_scenes/`，20/20 核对通过）；`tools/screenshot.gd` 走完整流程出 17 张实机图，已同步 `docs/screenshots/`；`tools/room_preview.gd` 单独渲染四房型预览。
 
 ### 存档、主菜单与局外营地（E 部分）
@@ -266,7 +267,7 @@
 
 ### 2.5D 与底层（A 部分）
 
-- **2.5D 场景（路线 A）**：`Node3D` 主场景、四周 3D 墙体（碰撞用）、方向光 + 环境光、`Camera3D` 斜俯视（基准 y=21.2、z=13.24，俯角 58°，FOV 46，在放大到 36×19m 的房间里由 `_process()` 轻微跟随主角做视差）。**每个房间的 2D 手绘底图 + 手绘立牌式 3D 布景见「局内场景」一节**，原来的 `PlaneMesh` 地砖和墙体网格只在缺图回退时显示。
+- **2.5D 场景（路线 A）**：`Node3D` 主场景、四周 3D 墙体（碰撞用）、方向光 + 环境光、`Camera3D` 斜俯视（基准 y=21.2、z=13.24，俯角 58°，FOV 46，在放大到 36×19m 的房间里由 `_process()` 轻微跟随主角做视差）。**局内真 3D 房间、程序化石板地、王都城镇件与主题回廊见「局内场景」一节**，原来的 `PlaneMesh` 地砖和墙体网格只在缺图回退时显示。
 - **三选一海克斯**：已替换掉旧版的 8 种简单强化，见上文「海克斯（D 部分）」。
 - **死亡结算**：显示到达层数、击杀数与金币，并把本局金币存入营地；可重开（回到武器选择、局内属性重置，局外成长保留）或「返回营地」。
 
@@ -281,7 +282,7 @@
 │   ├── title.tscn         # 启动场景：主菜单(Control)，内容全由 title.gd 代码创建
 │   ├── hub.tscn           # 局外营地(Node3D)：内容全由 hub.gd 代码创建
 │   ├── main.tscn          # 局内主场景(Node3D)：WorldEnvironment/Sun/Camera/Floor/Walls/Obstacles/Actors/FX/HUD
-│   ├── player.tscn        # 玩家：CharacterBody3D + Sprite(Sprite3D) + Collision + Shadow
+│   ├── player.tscn        # 玩家：CharacterBody3D + HeroModel(3D 主角) + Collision + 阴影
 │   ├── enemy.tscn         # 敌人模板（种类与数值由 setup() 决定）
 │   ├── slash.tscn         # 玩家近战挥砍判定（Area3D，球形范围）
 │   ├── player_projectile.tscn  # 玩家投射物（箭矢 / 魔法弹 / 剑气 / 追踪弹，Area3D）
@@ -294,7 +295,7 @@
 │   ├── minimap.gd         # 右上角小地图（Control 自绘）
 │   ├── weapons.gd         # 武器数据表（5 把武器的数值、特攻、大招、解锁状态）
 │   ├── player.gd          # 玩家：移动/瞄准/普攻/特攻/大招/闪避/防御/防反/受伤
-│   ├── enemy.gd           # 敌人：数值配置 + 主题染色/小BOSS/大BOSS + 追击 AI + 蓄力红蓝状态机 + 3D 模型加载/动作/转向/着色（缺模型回退 Sprite3D）
+│   ├── enemy.gd           # 敌人：数值配置 + 主题染色/小BOSS/大BOSS + 追击 AI + 蓄力红蓝状态机 + MonsterArt 逐层建模 / 堕落骑士 / 旧 glb 回退 + 动作/转向/着色
 │   ├── slash.gd           # 近战挥砍命中结算（回调攒能量 / 吸血 / 命中反馈）
 │   ├── player_projectile.gd   # 玩家投射物飞行、追踪、穿透、命中
 │   ├── aoe_burst.gd       # 圆形范围延迟结算
@@ -308,12 +309,15 @@
 │   ├── hub.gd             # 局外场景：搭建舞台、按层生成交互点、WASD 移动与 E 就近交互、传送/祭坛/NPC/商店对话逻辑
 │   ├── title.gd           # 主菜单：标题、生涯统计、进入营地 / 重置存档（二次确认）/ 退出
 │   ├── economy.gd         # 金币经济配置表（F 部分）：击杀/清房/宝箱/首通/通关奖励数值、局内商店商品表、明细显示顺序
-│   ├── room_props.gd      # 局内真 3D RoomDiorama：5 大层配色 × 4 房型（KayKit Dungeon 模块件 + 手绘墨线）+ 王国「王都」中世纪城镇构件（人字顶民宅/木柱挂灯/石砌水井/市集摊/圆塔/褪色彩旗）+ 主题回廊 build_corridor，含光源/光晕/避让点
+│   ├── room_props.gd      # 局内真 3D RoomDiorama：5 大层配色 × 4 房型（KayKit Dungeon 模块件 + 手绘墨线）+ 程序化石板 _paving_* + 王国「王都」中世纪城镇构件（人字顶民宅/木柱挂灯/石砌水井/市集摊/圆塔/褪色彩旗/骑士王石像）+ 主题回廊 build_corridor，含光源/光晕/避让点
+│   ├── hero_model.gd      # HeroModel：素体骨架 + 动画库重定向 + HeroArt / 黑甲 BOSS 装配 + 状态着色 + 飘带/披风
+│   ├── hero_art.gd        # HeroArt：主角高精度程序化建模（金发/围巾/风衣/长靴/长剑），按骨骼刚绑
+│   ├── monster_art.gd     # MonsterArt：5 大层 × 5 类 = 25 种程序化怪物建模 + 内置 idle/move/attack/hurt/death 动作
 ├── assets/sprites/        # 精灵贴图（透明 PNG）：主角、场景物件、怪物回退贴图
 ├── assets/backgrounds/    # 局内手绘场景母版（1920×1080 JPG，20 张）：{kingdom|elf|dwarf|witch|demon}_{battle|treasure|shop|boss}.jpg（游戏内用 battle/boss 两张，其余作设定图保留）
 ├── assets/props/          # 手绘道具立牌（透明底 PNG，25 张 = 5 大层 × 5 种）：{kingdom|elf|dwarf|witch|demon}_{pillar|brazier|chest|stall|gate}.png
-├── assets/models/enemies/ # 怪物 3D 模型（暂定占位）：slime/bat/mage/brute/boss.glb + model_fit.json（尺寸标定）+ README.txt（来源与替换说明）
-├── assets/shaders/        # enemy_model.gdshader（怪物手绘化着色：墨边+两阶明暗）+ handdrawn_backdrop.gdshader（底图 1:1+锐化）+ handdrawn_prop.gdshader（手绘立牌广告牌+色阶/纸纹）+ vignette.gdshader（屏幕暗角）
+├── assets/models/enemies/ # 旧怪物 glb（仅 MonsterArt 失败时回退用）：slime/bat/mage/brute/boss.glb + model_fit.json + README.txt（来源说明）
+├── assets/shaders/        # toon_ink.gdshader（KayKit 场景手绘墨线+两阶明暗+各向异性+反锐化）+ paving.gdshader（程序化石板地）+ hero_model.gdshader（主角分区着色）+ enemy_model.gdshader（怪物墨边+明暗）+ vignette.gdshader（屏幕暗角）+ 旧 handdrawn_*.gdshader（已停用）
 ├── tools/                 # 开发自检脚本与美术工具
 │   ├── flow_test.gd       # 无头流程自检（局内流程 + 海克斯 + 过门回廊过渡，148 项断言）
 │   ├── meta_test.gd       # 无头 E 部分自检（存档 / 主菜单 / 局外五层 / NPC / 商店 / 暂停，102 项断言）
@@ -323,7 +327,7 @@
 │   ├── scene_gallery.gd   # 5 大层 × 4 房型逐个进房截图到系统临时目录 ember_scenes/（需开窗口，附 20/20 核对）
 │   ├── corridor_gallery.gd # 5 大层回廊截图到系统临时目录 ember_corridors/（需开窗口，附 5/5 核对）
 │   ├── model_fit.gd       # 怪物模型尺寸标定：正交渲染 glb 扫描像素包围盒 → 写 model_fit.json（需开窗口）
-│   └── model_showcase.gd  # 五种怪物并排展示截图 → docs/screenshots/model_showcase.png（需开窗口）
+│   └── model_showcase.gd  # 5 大层 × 5 类怪物 5×5 图鉴截图 → docs/screenshots/model_showcase.png（需开窗口）
 └── docs/screenshots/      # 本项目自带截图（scene_overview.jpg：5 大层 × 4 房型局内实机总览；corridor_overview.jpg：5 大层主题回廊总览）
 ```
 
@@ -339,12 +343,12 @@
 
 | 文件 | 负责什么 | 常改的地方 |
 |---|---|---|
-| `scripts/main.gd` | 状态机 `WEAPON_SELECT / PLAYING / REWARD / GAME_OVER`；房间进入 `_enter_room()` 与门 `_build_doors()/_update_doors()`；房间内容 `_spawn_room_enemies()/_spawn_boss()/_spawn_treasure()/_spawn_shop_items()`；海克斯三选一 `_open_reward()/_on_reward_refresh()/_on_reward_chosen()`；普攻/特攻/大招分发；结算 | `DOOR_POS/DOOR_ENTER_POS`、`SHOP_OFFERS` 商品表、`_on_ultimate_requested()`、`_physics_process()` 的门与交互判定 |
+| `scripts/main.gd` | 状态机 `WEAPON_SELECT / PLAYING / REWARD / GAME_OVER`；房间进入 `_enter_room()`、主题回廊过渡 `_start_corridor()/_finish_corridor()` 与门 `_build_doors()/_update_doors()`；房间内容 `_spawn_room_enemies()/_spawn_boss()/_spawn_treasure()/_spawn_shop_items()`；海克斯三选一 `_open_reward()/_on_reward_refresh()/_on_reward_chosen()`；普攻/特攻/大招分发；结算 | `DOOR_POS/DOOR_ENTER_POS`、`SHOP_OFFERS` 商品表、`_on_ultimate_requested()`、`_physics_process()` 的门与交互判定 |
 | `scripts/world_data.gd` | 5 个大层主题：色调 `tint`、敌人池 `pool`、小 BOSS `miniboss`、大 BOSS `boss`、对应武器 `weapon`；`SUBFLOORS_PER_LAYER=3`、`ROOMS_MIN/MAX=5/8` | 改层名/顺序/敌人池/加新大层都改 `THEMES` |
 | `scripts/dungeon.gd` | 每个小层的房间地图：随机游走生成、最远房做 BOSS 房、随机商店/宝箱房、`neighbors()/room_at()` | `MAX_COL/MAX_ROW` 地图范围、`generate()` 的类型分配 |
 | `scripts/minimap.gd` | 小地图自绘：已去过 / 相邻未探索 / 当前房间 / BOSS·商店·宝箱·起点标记 | `CELL/GAP` 格子大小、`_draw()` 里的颜色 |
-| `scripts/room_props.gd` | 局内手绘立牌式 3D 布景：`apply(theme_id, room_type, has_north)` 每次进房重建；柱廊 4 柱 + 房型主建筑（Chest/Stall/BossGate）+ 火盆，带贴地阴影/地面光晕/碰撞体/避让点 | `PALETTES` 各层配色、`_add_colonnade` 柱位与高度、`_build_battle/_build_treasure/_build_shop/_build_boss` 的摆位/尺寸、`handdrawn_prop.gdshader` 的 `levels/grain` |
-| `scripts/enemy.gd` | `setup(kind, floor_num, opts)`；`opts`: `tint` 主题染色、`elite` 小BOSS、`big_boss` 大BOSS、`name` 显示名；`_attack_table()` 红/蓝两招；状态机主循环；**模型外观**：`_setup_model()` 加载 glb、`_normalize_model()` 按 `model_fit.json` 归一化并换 shader 材质、`_build_anim_map()/_update_anim()` 动作状态机、`_update_facing()` 转向、`_update_visual()` 染色/闪白/红蓝脉冲 | `_attack_table()`、`setup()` 里的精英/大BOSS 倍率；换怪物模型见 `assets/models/enemies/README.txt` |
+| `scripts/room_props.gd` | 局内真 3D 布景：`apply(theme_id, room_type, has_north)` 每次进房重建（KayKit 模块件 + 王都城镇件 + 程序化石板 + 石像 + 主题回廊 `build_corridor`），带阴影/光晕/碰撞体/避让点 | `THEME_STYLE` 配色、`_paving_palette()` 各层石板色、`_town_*` / `_town_statue` 王都件、`_build_battle/_build_treasure/_build_shop/_build_boss` 摆位、`build_corridor` |
+| `scripts/enemy.gd` | `setup(kind, floor_num, opts)`；`opts`: `tint` 主题染色、`elite` 小BOSS、`big_boss` 大BOSS、`name` 显示名；`_attack_table()` 红/蓝两招；状态机主循环；**模型外观**：`_setup_custom_monster()` 生成 MonsterArt 逐层模型、`_setup_fallen_knight()` 王国大 BOSS、旧 glb/`_normalize_model()` 仅回退、`_build_anim_map()/_update_anim()` 动作状态机、`_update_facing()` 转向、`_update_visual()` 染色/闪白/红蓝脉冲 | `_attack_table()`、`setup()` 里的精英/大BOSS 倍率；改怪物造型去 `scripts/monster_art.gd` |
 | `scripts/weapons.gd` | 5 把武器的伤害/攻速/移速/特攻/大招数值与解锁列表 | `DATA` 里改数值；`unlocked` 是已解锁武器 |
 | `scripts/player.gd` | 输入移动、鼠标射线瞄准、按武器分派普攻/特攻/大招、闪避无敌、防御与防反、受伤与能量/蓝条；海克斯扩展属性（`attack_mult / special_mult / ult_mult / special_cost_mult / energy_gain_mult / counter_mult / hp_regen / kill_heal / coin_mult / berserk / revive_charges`）与复活 `_revive()` | `_do_normal()`、`_try_special()`、`_do_ultimate()`、`_on_guard_success()`、`_dmg_scale()` |
 | `scripts/fx.gd` | 静态工具：`popup()` 飘字、`ring_burst()` 地面圆环、`slash_fx()` 斩光、`shake()` 屏震、`label_font()` 中文字体 | 字号、显示时长 |
@@ -397,7 +401,7 @@
 注意：
 - 精灵高度在 `player.gd :: SPRITE_HEIGHT`、`enemy.gd :: setup()` 的 `sprite_height`、`main.gd :: ROCK_SPRITE_H / DOOR_SPRITE_H` 里调整；碰撞半径 `radius` 是单独的数值，可微调手感。
 - 替换贴图时建议把背景抠成透明并裁掉多余的透明边（否则角色会显得变小、浮空）。
-- **局内场景美术**：2D 底图在 `assets/backgrounds/`（同名覆盖 `{id}_battle.jpg` / `{id}_boss.jpg` 即可换图，让 Godot 导入一次；底图清晰度/锐化改 `assets/shaders/handdrawn_backdrop.gdshader` 的 `sharpen / contrast / saturation`，布局改 `main.gd :: BACKDROP_LAYOUT`，当前 `scale 1.0 / top 0` 为 1:1 整图显示）；手绘道具立牌在 `assets/props/`（同名覆盖 `{id}_{pillar|brazier|chest|stall|gate}.png`）；布景尺寸/位置/配色改 `scripts/room_props.gd`（`PALETTES`、`_add_colonnade / _build_battle / _build_treasure / _build_shop / _build_boss`），立牌色阶/纸纹改 `assets/shaders/handdrawn_prop.gdshader` 的 `levels / grain`，暗角强度改 `assets/shaders/vignette.gdshader`；房间大小/相机/门位改 `main.gd` 的 `ARENA / _cam_base / DOOR_POS / DOOR_ENTER_POS`；怪物墨边/明暗改 `assets/shaders/enemy_model.gdshader` 的 `ink / shade_floor`。
+- **局内场景美术**：真 3D 房间与王都城镇件由 `room_props.gd` 程序化搭建（`THEME_STYLE` / `_town_*` / `_town_statue` / `build_corridor`）；地板由 `assets/shaders/paving.gdshader` 程序化生成，5 层配色改 `_paving_palette()`，石板大小/石缝/苔藓/余烬改 `stone_size / grout / moss / ember`；清晰度改 `project.godot [rendering]` 与 `main.gd :: _setup_stage()` 光照；KayKit 模型统一走 `ModelStyle.make_toon` + `assets/shaders/toon_ink.gdshader`（`ink / shade_floor / sharpen`）；主角建模改 `scripts/hero_art.gd`，怪物建模改 `scripts/monster_art.gd`；旧 2D 底图/立牌（`assets/backgrounds`、`assets/props`、`assets/shaders/handdrawn_*`）与旧怪物 glb 已停用，仅作历史素材/回退保留。
 
 ## 开发自检（改完代码可以跑一下）
 
@@ -421,9 +425,8 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 #    局内商店三件商品扣钱与生效 / 金币明细与死亡·通关入账 / 局外消费（金币不足→凑够→扣款）与总账守恒 / 存档往返
 & $exe --headless --path . -s res://tools/economy_test.gd
 
-# 3.5 无头美术自检（2D 底图 + 手绘立牌式布景 + 36×19 大房间）：20 张母版 + 25 张透明立牌素材存在 →
-#    房型→底图映射 → 5 套配色 → 底图 1:1 显示 + 锐化 shader → 放大房间/相机/可见梯形钳制/镜头跟随视差/暗角 →
-#    逐大层逐房型切换底图与手绘立牌（pillars/chest/stall/gate），宝箱/摊位/BOSS 巨门尺寸按主角校准、商店北门避让、左右门完整在屏幕内 → 缺图回退
+# 3.5 无头美术自检（真 3D 房间 + 3D 主角 + MonsterArt 怪物 + 王都城镇件 + 回廊）：3D 素材 / 描边 shader / 配色 / 冷启动 / 相机 →
+#    主角与黑甲 BOSS / 5 大层 × 4 房型（含王都城镇构件与骑士王石像）/ 3D 铁栅门 / 主题回廊 / 独立 RoomDiorama / 史莱姆 MonsterArt 模型
 & $exe --headless --path . -s res://tools/art_test.gd
 
 # 4. 自动开窗口跑一段，把 17 张截图存到系统临时目录（ember_*.png，末尾 6 张为 E 部分：pause/title/hub/hub_dialog/hub_teleport/hub_layer2）
@@ -432,13 +435,15 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 # 5. 美术工具（都需要开窗口）：
 #    5 大层 × 4 房型逐个进房截图（存系统临时目录 ember_scenes/layer{1..5}_{battle|treasure|shop|boss}.png，并逐间核对场景键）
 & $exe --path . -s res://tools/scene_gallery.gd
-#    换完怪物 glb 后重新标定尺寸 → 写 assets/models/enemies/model_fit.json
+#    5 大层回廊截图（存系统临时目录 ember_corridors/corridor_*.png，并附 5/5 核对）
+& $exe --path . -s res://tools/corridor_gallery.gd
+#    仅在换旧 glb 回退模型时重新标定尺寸 → 写 assets/models/enemies/model_fit.json
 & $exe --path . -s res://tools/model_fit.gd
-#    五种怪物并排展示截图 → docs/screenshots/model_showcase.png
+#    5 大层 × 5 类怪物 5×5 图鉴截图 → docs/screenshots/model_showcase.png
 & $exe --path . -s res://tools/model_showcase.gd
 ```
 
-目前四套无头自检全部通过：`flow_test.gd` 148 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 303 项，共 **626 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对通过（其截图拼成 `docs/screenshots/scene_overview.jpg`）。
+目前四套无头自检全部通过：`flow_test.gd` 148 项、`meta_test.gd` 102 项、`economy_test.gd` 73 项、`art_test.gd` 303 项，共 **626 项断言，0 失败**；另有开窗口的 `scene_gallery.gd` 20/20 实机场景核对与 `corridor_gallery.gd` 5/5 回廊核对通过（截图拼成 `docs/screenshots/scene_overview.jpg`、`corridor_overview.jpg`）。
 
 ## 后续路线建议
 
@@ -446,5 +451,5 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 2. **手机端（Android）适配**：加虚拟摇杆映射到 `move_*` 动作；攻击改为自动瞄准最近敌人或按钮；在编辑器「项目 → 导出」添加 Android 预设（需要 Android SDK + 调试密钥）。
 3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新海克斯往 `hexes.gd :: POOL` 追加并在 `apply()` 写效果；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
 4. **局外成长 / 存档**：已由 E 部分实现（`save_data.gd` + `hub.gd`），可继续扩展：加新 NPC 往 `hub_data.gd :: NPCS` 加一条并在 `hub.gd :: _refresh_npc_dialog / _on_dialog_option` 支持新的 kind；新局外层要让 `hub_data.gd :: layer_theme / pedestal_weapon` 与 `world_data.gd :: THEMES` 一起加。
-5. **正式美术 / 音效**：怪物目前是暂定的 3D 占位模型（Quaternius CC0），后续替换成正式模型：同名覆盖 `assets/models/enemies/*.glb`（大 BOSS 计划用 AI 生成专属模型）→ 跑 `tools/model_fit.gd` 标定尺寸 → 跑 `tools/model_showcase.gd` 看效果；主角已改为 3D 模型（`scripts/hero_model.gd`，`assets/models/hero2/`）；**局内场景已是全 3D 模块化房间**（`scripts/room_props.gd` + `assets/models/kk/dungeon/` + `assets/shaders/toon_ink.gdshader`；旧 2D 底图 `assets/backgrounds/` 与手绘立牌 `assets/props/` 已停用，素材暂留）；大 BOSS「王国·堕落骑士」为黑甲 3D 模型；王国大层已按「王都」做成中世纪城镇都城风格（人字顶半木构民宅/木柱挂灯/石砌水井/亚麻棚市集摊/石砌圆塔/褪色呢布彩旗），其余精灵之森/矮人国/女巫谷/魔王城的专属建筑模型待逐层做差异化建模；局外营地场景还没换手绘场景（仍是 `hub.gd` 代码搭的 3D 舞台）；音效可放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
+5. **正式美术 / 音效**：主角已由 `scripts/hero_art.gd` 全程序化高精度建模（绑 `assets/models/hero2/` 骨架与动作）；怪物由 `scripts/monster_art.gd` 按 5 大层 × 5 类逐层建模（旧 glb 仅回退）；**局内场景已是全 3D 模块化房间 + 程序化石板**（`scripts/room_props.gd`、`assets/shaders/paving.gdshader`、`toon_ink.gdshader`，旧 2D 底图与手绘立牌停用但素材暂留），王国大层按「王都」做了中世纪城镇构件与骑士王石像；其余精灵之森 / 矮人国 / 女巫谷 / 魔王城的专属建筑模型待逐层做差异化建模；局外营地场景还没换正式场景（仍是 `hub.gd` 代码搭的 3D 舞台）；音效可放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
 6. **微信小游戏**：Godot 不能直接导出微信小游戏，需要届时用 Cocos Creator 重做前端或只做 H5 版本。

@@ -12,7 +12,7 @@ uniform bool use_texture = false;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform float glow : hint_range(0.0, 3.0) = 0.0;
 uniform float ink : hint_range(0.0, 1.0) = 0.80;         // 轮廓墨边强度
-uniform float shade_floor : hint_range(0.0, 1.0) = 0.64; // 背光面亮度（两阶明暗的暗部）
+uniform float shade_floor : hint_range(0.0, 1.0) = 0.72; // 背光面亮度（两阶明暗的暗部）
 
 void fragment() {
 	vec3 tex_c = vec3(1.0);

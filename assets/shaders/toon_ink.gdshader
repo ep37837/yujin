@@ -8,11 +8,12 @@ uniform vec4 base_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform vec4 tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform vec4 state_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform bool use_texture = false;
-uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float ink : hint_range(0.0, 1.0) = 0.82;          // 轮廓墨边强度
 uniform float ink_width : hint_range(0.5, 4.0) = 1.7;      // 墨边收口宽度（幂指数越小边越宽）
-uniform float shade_floor : hint_range(0.0, 1.0) = 0.58;   // 背光面亮度（暗部）
-uniform vec4 shade_tint : source_color = vec4(0.56, 0.62, 0.86, 1.0);
+uniform float shade_floor : hint_range(0.0, 1.0) = 0.68;   // 背光面亮度（暗部）
+uniform float sharpen : hint_range(0.0, 1.5) = 0.55;       // 贴图锐化（抵消低清贴图 mipmap 发糊）
+uniform vec4 shade_tint : source_color = vec4(0.68, 0.72, 0.90, 1.0);
 uniform vec4 glow_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float glow : hint_range(0.0, 6.0) = 0.0;
 
@@ -21,6 +22,12 @@ void fragment() {
 	if (use_texture) {
 		vec4 t = texture(albedo_tex, UV);
 		tex_c = t.rgb;
+		// 反锐化掩模：4 邻域均值做模糊参考，把贴图边缘提亮/压暗，远处也不糊
+		vec2 px = 1.0 / vec2(textureSize(albedo_tex, 0));
+		vec3 nb = texture(albedo_tex, UV + vec2(px.x, 0.0)).rgb + texture(albedo_tex, UV - vec2(px.x, 0.0)).rgb
+			+ texture(albedo_tex, UV + vec2(0.0, px.y)).rgb + texture(albedo_tex, UV - vec2(0.0, px.y)).rgb;
+		nb *= 0.25;
+		tex_c = clamp(tex_c + (tex_c - nb) * sharpen, vec3(0.0), vec3(1.0));
 	}
 	vec3 c = tex_c * base_color.rgb * tint.rgb * state_color.rgb;
 	// 轮廓墨边：视线越贴近表面法线侧面，越压成墨色

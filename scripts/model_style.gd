@@ -16,8 +16,8 @@ static func make_toon(tex: Texture2D, base: Color = Color.WHITE, tint: Color = C
 	sm.set_shader_parameter("glow", 0.0)
 	sm.set_shader_parameter("ink", float(opts.get("ink", 0.82)))
 	sm.set_shader_parameter("ink_width", float(opts.get("ink_width", 1.7)))
-	sm.set_shader_parameter("shade_floor", float(opts.get("shade_floor", 0.58)))
-	sm.set_shader_parameter("shade_tint", opts.get("shade_tint", Color(0.56, 0.62, 0.86)))
+	sm.set_shader_parameter("shade_floor", float(opts.get("shade_floor", 0.68)))
+	sm.set_shader_parameter("shade_tint", opts.get("shade_tint", Color(0.68, 0.72, 0.90)))
 	if tex != null:
 		sm.set_shader_parameter("use_texture", true)
 		sm.set_shader_parameter("albedo_tex", tex)

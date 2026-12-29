@@ -8,6 +8,7 @@ extends Node3D
 
 const KK_DIR := "res://assets/models/kk/dungeon/"
 const GLOW_TEX := preload("res://assets/sprites/soft_glow.png")
+const PAVING_SHADER := preload("res://assets/shaders/paving.gdshader")
 const Fx := preload("res://scripts/fx.gd")
 const INK_DARK := Color(0.028, 0.032, 0.052)
 
@@ -152,14 +153,11 @@ func _build_corridor() -> void:
 	# 外部暗色底板（走廊之外不留引擎空背景）
 	_box(Vector3(96.0, 0.2, 70.0), Vector3(0.0, -0.26, -8.0), _theme["outer"], null, Vector3.ZERO, {"ink": 0.0, "no_shadow": true})
 
-	# 地板：2 列 × 6 行 4m 地砖（覆盖 x -4..4，z -14..10）
+	# 地板：整块程序化手绘石板（世界坐标 Voronoi 石板 + 墨线石缝，任意距离都锐利）
 	var base_model := "floor_tile_large"
 	if theme_id == "elf":
 		base_model = "floor_dirt_large"
-	for c in 2:
-		for r in 6:
-			var rot: float = float((c * 3 + r * 5) % 4) * PI * 0.5
-			_place(base_model, Vector3(-2.0 + 4.0 * c, -0.05, -12.0 + 4.0 * r), rot, Vector3.ONE, ftint, {"ink": 0.7, "shade": 0.62, "no_count": true})
+	_paving_plane(Vector2(8.5, 20.6), Vector3(0.0, 0.0, 0.0), _paving_base_col(), _paving_theme_opts(0.88))
 
 	if theme_id == "kingdom":
 		# 王国 = 王都：两侧换成两排亮窗民宅 + 远景屋顶 + 角楼（御道大街）
@@ -335,8 +333,8 @@ func _style_model(inst: Node3D, model: String, tint: Color, opts: Dictionary = {
 	var mat_opts := {
 		"ink": float(opts.get("ink", 0.82)),
 		"ink_width": float(opts.get("ink_width", 1.7)),
-		"shade_floor": float(opts.get("shade", 0.58)),
-		"shade_tint": opts.get("shade_tint", Color(0.56, 0.62, 0.86)),
+		"shade_floor": float(opts.get("shade", 0.66)),
+		"shade_tint": opts.get("shade_tint", Color(0.66, 0.70, 0.88)),
 	}
 	var base_mul: Color = opts.get("base", Color.WHITE)
 	for mi in _all_meshes(inst):
@@ -429,6 +427,15 @@ func _cylinder_p(rt: float, rb: float, h: float, pos: Vector3, col: Color, paren
 	return mi
 
 
+## 两点之间的圆台肢体（雕像四肢 / 斜柱用）：a→b，r1 为 b 端半径，r2 为 a 端半径
+func _limb_p(a: Vector3, b: Vector3, r1: float, r2: float, col: Color, parent: Node3D, opts: Dictionary = {}, segs: int = 10) -> MeshInstance3D:
+	var d: Vector3 = b - a
+	var h: float = maxf(d.length(), 0.001)
+	var mi: MeshInstance3D = _cylinder_p(r1, r2, h, (a + b) * 0.5, col, parent, Vector3.ZERO, opts, segs)
+	mi.quaternion = Quaternion(Vector3.UP, d.normalized())
+	return mi
+
+
 func _sphere_p(scl: Vector3, pos: Vector3, col: Color, parent: Node3D = null, rot: Vector3 = Vector3.ZERO, opts: Dictionary = {}, segs: int = 10) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var sm := SphereMesh.new()
@@ -441,6 +448,24 @@ func _sphere_p(scl: Vector3, pos: Vector3, col: Color, parent: Node3D = null, ro
 	mi.position = pos
 	mi.rotation = rot
 	mi.scale = scl
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if opts.get("no_shadow", false) else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	(parent if parent != null else _root).add_child(mi)
+	return mi
+
+
+## 圆锥几何体（王冠齿 / 剑尖 / 装饰尖顶用）
+func _cone_p(radius: float, height: float, pos: Vector3, col: Color, parent: Node3D = null, rot: Vector3 = Vector3.ZERO, opts: Dictionary = {}, segs: int = 8) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0
+	cm.bottom_radius = radius
+	cm.height = height
+	cm.radial_segments = segs
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = _flat_mat(col, opts)
+	mi.position = pos
+	mi.rotation = rot
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if opts.get("no_shadow", false) else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	(parent if parent != null else _root).add_child(mi)
 	return mi
@@ -1098,6 +1123,151 @@ func _town_well(x: float, z: float, r: float = 1.0) -> void:
 	_add_obstacle(x, z, r + 0.5)
 
 
+## 中世纪王都纪念石像：三层石基座 + 凹嵌纹章铜牌 + 披风骑士王立像（十字剑拄地、板甲、肩甲、头盔王冠、石披风褶皱）
+func _town_statue(x: float, z: float, yaw: float = 0.0, sc: float = 1.0, tone: Color = Color.WHITE) -> Node3D:
+	var st := Node3D.new()
+	_town_seq += 1
+	st.name = "TownStatue_%d" % _town_seq
+	st.position = Vector3(x, 0.0, z)
+	st.rotation.y = yaw
+	st.scale = Vector3(sc, sc, sc)
+	_root.add_child(st)
+	prop_count += 1
+	var stone_base: Color = (_tint(_theme["stone"]) * 0.46).lerp(Color(0.30, 0.32, 0.40), 0.35) * tone
+	var marble: Color = (_tint(_theme["stone"]) * 0.60).lerp(Color(0.60, 0.62, 0.66), 0.45) * tone
+	var marble_dk: Color = marble * 0.80
+	var marble_hi: Color = marble * 1.10
+	var bronze: Color = _theme["gold"] * 0.58 * tone
+	var iron_dk: Color = Color(0.12, 0.13, 0.17) * tone
+	# 三层石基座 + 底部倒角 + 顶部压板
+	_box(Vector3(1.48, 0.16, 1.48), Vector3(0.0, 0.08, 0.0), stone_base * 0.86, st, Vector3.ZERO, {"ink": 0.86})
+	_box(Vector3(1.24, 0.14, 1.24), Vector3(0.0, 0.23, 0.0), stone_base * 0.94, st, Vector3.ZERO, {"ink": 0.84})
+	_box(Vector3(0.92, 1.06, 0.92), Vector3(0.0, 0.83, 0.0), stone_base, st, Vector3.ZERO, {"ink": 0.84})
+	_box(Vector3(1.06, 0.09, 1.06), Vector3(0.0, 0.37, 0.0), stone_base * 1.10, st, Vector3.ZERO, {"ink": 0.82})
+	_box(Vector3(1.10, 0.11, 1.10), Vector3(0.0, 1.40, 0.0), stone_base * 1.10, st, Vector3.ZERO, {"ink": 0.82})
+	_box(Vector3(1.26, 0.10, 1.26), Vector3(0.0, 1.50, 0.0), stone_base * 0.96, st, Vector3.ZERO, {"ink": 0.84})
+	# 四角壁柱 + 柱头/柱础
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_box(Vector3(0.115, 0.98, 0.115), Vector3(sx * 0.41, 0.87, sz * 0.41), stone_base * 1.08, st, Vector3.ZERO, {"ink": 0.84})
+			_box(Vector3(0.15, 0.055, 0.15), Vector3(sx * 0.41, 0.38, sz * 0.41), stone_base * 1.18, st, Vector3.ZERO, {"ink": 0.82})
+			_box(Vector3(0.15, 0.055, 0.15), Vector3(sx * 0.41, 1.36, sz * 0.41), stone_base * 1.18, st, Vector3.ZERO, {"ink": 0.82})
+			_sphere_p(Vector3(0.075, 0.075, 0.075), Vector3(sx * 0.50, 1.585, sz * 0.50), stone_base * 1.10, st, Vector3.ZERO, {"ink": 0.82}, 8)
+	# 正面凹嵌纹章牌：深色底 + 石框 + 铜盾 + 王冠 + 铜铭牌
+	_box(Vector3(0.52, 0.60, 0.035), Vector3(0.0, 0.88, 0.452), stone_base * 0.62, st, Vector3.ZERO, {"ink": 0.80})
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(0.055, 0.67, 0.055), Vector3(sx * 0.28, 0.88, 0.468), stone_base * 1.22, st, Vector3.ZERO, {"ink": 0.80})
+	for yy in [0.56, 1.20]:
+		_box(Vector3(0.60, 0.055, 0.055), Vector3(0.0, yy, 0.468), stone_base * 1.22, st, Vector3.ZERO, {"ink": 0.80})
+	# 铜盾徽（圆形盾 + 十字）
+	_cylinder_p(0.155, 0.155, 0.035, Vector3(0.0, 0.91, 0.482), bronze * 0.86, st, Vector3(PI * 0.5, 0.0, 0.0), {"ink": 0.74}, 16)
+	_torus_p(0.135, 0.175, Vector3(0.0, 0.91, 0.495), bronze * 1.12, st, Vector3(PI * 0.5, 0.0, 0.0), {"ink": 0.74}, Vector3.ONE)
+	_box(Vector3(0.05, 0.25, 0.025), Vector3(0.0, 0.91, 0.512), bronze * 1.22, st, Vector3.ZERO, {"ink": 0.68})
+	_box(Vector3(0.25, 0.05, 0.025), Vector3(0.0, 0.91, 0.512), bronze * 1.22, st, Vector3.ZERO, {"ink": 0.68})
+	_sphere_p(Vector3(0.032, 0.032, 0.025), Vector3(0.0, 0.91, 0.522), _theme["gold"] * 0.9, st, Vector3.ZERO, {"ink": 0.6}, 8)
+	# 铭牌 + 小铆钉
+	_box(Vector3(0.34, 0.085, 0.028), Vector3(0.0, 0.625, 0.478), bronze * 0.78, st, Vector3.ZERO, {"ink": 0.72})
+	for rx in [-0.14, 0.14]:
+		_sphere_p(Vector3(0.018, 0.018, 0.015), Vector3(rx, 0.625, 0.496), bronze * 1.24, st, Vector3.ZERO, {"ink": 0.66}, 6)
+
+	# ---------------- 骑士王立像（石雕） ----------------
+	# 基座顶石板
+	_box(Vector3(0.66, 0.06, 0.66), Vector3(0.0, 1.575, 0.0), marble_dk, st, Vector3.ZERO, {"ink": 0.82})
+	# 石披风（背后 3 片带褶的厚石片，下摆外张）
+	for ci in 3:
+		var cw: float = [0.50, 0.36, 0.22][ci]
+		var cx: float = [0.0, -0.27, 0.27][ci]
+		var cl: float = [1.08, 0.96, 0.94][ci]
+		var cz: float = -0.235 - 0.02 * float(ci % 2)
+		var cape: MeshInstance3D = _box(Vector3(cw, cl, 0.065), Vector3(cx, 2.24 - (0.06 if ci > 0 else 0.0), cz), marble_dk * (0.92 if ci == 0 else 0.84), st, Vector3(deg_to_rad(5.0), 0.0, deg_to_rad(4.0 if ci == 1 else (-4.0 if ci == 2 else 0.0))), {"ink": 0.84})
+		cape.rotation.x = deg_to_rad(-4.0)
+		# 披风褶皱棱线
+		_box(Vector3(0.045, cl * 0.86, 0.035), Vector3(cx + 0.10, 2.25, cz - 0.045), marble_dk * 0.72, st, Vector3(deg_to_rad(-4.0), 0.0, deg_to_rad(3.0)), {"ink": 0.78})
+		_box(Vector3(0.04, cl * 0.80, 0.035), Vector3(cx - 0.11, 2.27, cz - 0.045), marble_dk * 0.70, st, Vector3(deg_to_rad(-4.0), 0.0, deg_to_rad(-2.0)), {"ink": 0.78})
+	# 双腿胫甲 + 铁靴 + 膝甲
+	for sx in [-1.0, 1.0]:
+		_cylinder_p(0.088, 0.108, 0.50, Vector3(sx * 0.145, 1.83, 0.0), marble, st, Vector3.ZERO, {"ink": 0.84}, 10)
+		_box(Vector3(0.19, 0.09, 0.30), Vector3(sx * 0.145, 1.615, 0.055), marble_dk, st, Vector3.ZERO, {"ink": 0.84})
+		_box(Vector3(0.15, 0.065, 0.27), Vector3(sx * 0.145, 1.60, 0.105), marble_hi * 0.94, st, Vector3.ZERO, {"ink": 0.80})
+		_box(Vector3(0.05, 0.30, 0.035), Vector3(sx * 0.145, 1.84, 0.108), marble_hi, st, Vector3.ZERO, {"ink": 0.78})
+		_sphere_p(Vector3(0.105, 0.105, 0.115), Vector3(sx * 0.145, 2.075, 0.055), marble_hi, st, Vector3.ZERO, {"ink": 0.84}, 10)
+	# 板甲战裙（一圈甲片 + 腰带）
+	_cylinder_p(0.245, 0.335, 0.34, Vector3(0.0, 2.25, 0.0), marble, st, Vector3.ZERO, {"ink": 0.84}, 12)
+	for ai in 7:
+		var ang: float = deg_to_rad(-78.0 + float(ai) * 26.0)
+		var ax: float = sin(ang) * 0.305
+		var az: float = cos(ang) * 0.305 + 0.01
+		var tap: MeshInstance3D = _box(Vector3(0.12, 0.27, 0.045), Vector3(ax, 2.24, az), marble_hi if ai % 2 == 0 else marble * 0.92, st, Vector3.ZERO, {"ink": 0.80})
+		tap.rotation.y = ang
+		for rx in [-1.0, 1.0]:
+			_sphere_p(Vector3(0.018, 0.018, 0.018), Vector3(ax + sin(ang + PI * 0.5) * rx * 0.035, 2.335, az + cos(ang + PI * 0.5) * rx * 0.035 + 0.022), bronze * 0.9, st, Vector3.ZERO, {"ink": 0.66}, 6)
+	_torus_p(0.255, 0.315, Vector3(0.0, 2.44, 0.0), bronze * 0.82, st, Vector3.ZERO, {"ink": 0.78}, Vector3(1.0, 1.0, 1.0))
+	_box(Vector3(0.16, 0.16, 0.05), Vector3(0.0, 2.44, 0.315), bronze * 1.05, st, Vector3.ZERO, {"ink": 0.74})
+	_sphere_p(Vector3(0.038, 0.038, 0.03), Vector3(0.0, 2.44, 0.345), _theme["gold"] * 0.86, st, Vector3.ZERO, {"ink": 0.62}, 8)
+	# 胸甲 + 腹甲棱线 + 领甲
+	_cylinder_p(0.285, 0.24, 0.44, Vector3(0.0, 2.65, 0.0), marble, st, Vector3.ZERO, {"ink": 0.84}, 12)
+	_sphere_p(Vector3(0.235, 0.245, 0.125), Vector3(0.0, 2.69, 0.185), marble_hi, st, Vector3.ZERO, {"ink": 0.82}, 12)
+	_box(Vector3(0.035, 0.42, 0.03), Vector3(0.0, 2.63, 0.312), marble_dk * 0.88, st, Vector3.ZERO, {"ink": 0.76})
+	for ry in [2.585, 2.675, 2.765]:
+		_box(Vector3(0.35, 0.028, 0.03), Vector3(0.0, ry, 0.292 + (ry - 2.585) * 0.10), marble_dk * 0.86, st, Vector3.ZERO, {"ink": 0.74})
+	# 胸前小盾徽
+	_cylinder_p(0.070, 0.070, 0.022, Vector3(0.0, 2.735, 0.314), bronze * 0.92, st, Vector3(PI * 0.5, 0.0, 0.0), {"ink": 0.68}, 12)
+	_torus_p(0.060, 0.082, Vector3(0.0, 2.735, 0.326), bronze * 1.14, st, Vector3(PI * 0.5, 0.0, 0.0), {"ink": 0.68}, Vector3.ONE)
+	_torus_p(0.10, 0.17, Vector3(0.0, 2.885, 0.0), marble_dk, st, Vector3.ZERO, {"ink": 0.82}, Vector3(1.0, 0.8, 1.0))
+	# 肩甲（双层）+ 肩部铆钉 + 披风搭扣
+	for sx in [-1.0, 1.0]:
+		_sphere_p(Vector3(0.185, 0.135, 0.185), Vector3(sx * 0.335, 2.815, 0.0), marble_hi, st, Vector3.ZERO, {"ink": 0.84}, 12)
+		_sphere_p(Vector3(0.155, 0.105, 0.165), Vector3(sx * 0.37, 2.715, 0.0), marble, st, Vector3.ZERO, {"ink": 0.82}, 10)
+		_torus_p(0.125, 0.17, Vector3(sx * 0.335, 2.80, 0.0), bronze * 0.74, st, Vector3.ZERO, {"ink": 0.74}, Vector3(1.0, 0.72, 1.0))
+		_sphere_p(Vector3(0.035, 0.035, 0.03), Vector3(sx * 0.33, 2.80, 0.165), bronze * 1.12, st, Vector3.ZERO, {"ink": 0.64}, 8)
+		# 手臂：肩→肘→握剑双手
+		_limb_p(Vector3(sx * 0.33, 2.76, 0.02), Vector3(sx * 0.255, 2.55, 0.16), 0.095, 0.105, marble, st, {"ink": 0.84}, 10)
+		_sphere_p(Vector3(0.095, 0.095, 0.10), Vector3(sx * 0.255, 2.54, 0.17), marble_hi, st, Vector3.ZERO, {"ink": 0.82}, 10)
+		_limb_p(Vector3(sx * 0.255, 2.54, 0.17), Vector3(sx * 0.085, 2.59, 0.315), 0.082, 0.075, marble, st, {"ink": 0.84}, 10)
+		_cylinder_p(0.088, 0.078, 0.10, Vector3(sx * 0.20, 2.585, 0.225), marble_hi, st, Vector3(deg_to_rad(-57.0), 0.0, sx * deg_to_rad(38.0)), {"ink": 0.80}, 8)
+	# 头颈 + 锁甲护颈 + 头盔 + 面甲 + 王冠
+	_cylinder_p(0.095, 0.115, 0.12, Vector3(0.0, 2.94, 0.0), marble_dk, st, Vector3.ZERO, {"ink": 0.82}, 10)
+	_sphere_p(Vector3(0.165, 0.195, 0.175), Vector3(0.0, 3.10, 0.015), marble_hi, st, Vector3.ZERO, {"ink": 0.84}, 12)
+	# 圆顶头盔 + 眉甲 + 护鼻 + 眼缝 + 护颊 + 盔顶脊
+	_sphere_p(Vector3(0.178, 0.175, 0.185), Vector3(0.0, 3.135, 0.005), marble, st, Vector3.ZERO, {"ink": 0.84}, 12)
+	_box(Vector3(0.30, 0.045, 0.06), Vector3(0.0, 3.105, 0.162), marble_dk * 0.86, st, Vector3.ZERO, {"ink": 0.80})
+	_box(Vector3(0.035, 0.15, 0.035), Vector3(0.0, 3.055, 0.180), marble_hi, st, Vector3.ZERO, {"ink": 0.76})
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(0.028, 0.025, 0.02), Vector3(sx * 0.075, 3.062, 0.184), iron_dk, st, Vector3.ZERO, {"ink": 0.5})
+		_sphere_p(Vector3(0.065, 0.11, 0.085), Vector3(sx * 0.125, 3.025, 0.09), marble, st, Vector3.ZERO, {"ink": 0.80}, 10)
+		_cylinder_p(0.026, 0.026, 0.24, Vector3(sx * 0.24, 3.09, -0.02), marble_dk * 0.92, st, Vector3(deg_to_rad(-22.0), 0.0, sx * deg_to_rad(28.0)), {"ink": 0.76}, 8)
+		_cone_p(0.038, 0.16, Vector3(sx * 0.30, 2.98, -0.06), marble_dk, st, Vector3(deg_to_rad(-20.0), 0.0, sx * deg_to_rad(36.0)))
+	_box(Vector3(0.05, 0.215, 0.27), Vector3(0.0, 3.21, 0.0), marble_hi, st, Vector3.ZERO, {"ink": 0.78})
+	# 王冠（铜圈 + 6 个冠齿 + 宝珠）
+	_torus_p(0.135, 0.178, Vector3(0.0, 3.245, 0.015), bronze, st, Vector3.ZERO, {"ink": 0.76}, Vector3(1.0, 1.0, 1.0))
+	_box(Vector3(0.32, 0.035, 0.32), Vector3(0.0, 3.268, 0.015), bronze * 1.08, st, Vector3.ZERO, {"ink": 0.74})
+	for ci2 in 6:
+		var ang2: float = deg_to_rad(float(ci2) * 60.0 + 30.0)
+		var hh: float = 0.15 if ci2 % 2 == 0 else 0.105
+		_cone_p(0.048, hh, Vector3(sin(ang2) * 0.145, 3.34 + hh * 0.36, 0.015 + cos(ang2) * 0.145), bronze * 1.06, st, Vector3.ZERO)
+		_sphere_p(Vector3(0.026, 0.026, 0.026), Vector3(sin(ang2) * 0.145, 3.35 + hh * 0.92, 0.015 + cos(ang2) * 0.145), _theme["gold"] * 1.0, st, Vector3.ZERO, {"ink": 0.62}, 6)
+	_cone_p(0.052, 0.17, Vector3(0.0, 3.40, 0.15), bronze * 1.12, st, Vector3.ZERO)
+	_sphere_p(Vector3(0.03, 0.03, 0.03), Vector3(0.0, 3.495, 0.15), _theme["gold"], st, Vector3.ZERO, {"ink": 0.6}, 8)
+	# 双手握剑 + 十字巨剑拄地（剑尖落在基座顶）
+	_box(Vector3(0.105, 0.80, 0.04), Vector3(0.0, 1.985, 0.365), marble_hi * 0.98, st, Vector3.ZERO, {"ink": 0.82})
+	_box(Vector3(0.022, 0.74, 0.02), Vector3(0.0, 1.985, 0.392), marble_dk * 0.80, st, Vector3.ZERO, {"ink": 0.72})
+	_cone_p(0.062, 0.16, Vector3(0.0, 1.57, 0.365), marble_hi, st, Vector3(PI, 0.0, 0.0))
+	_box(Vector3(0.44, 0.075, 0.085), Vector3(0.0, 2.395, 0.365), bronze * 0.94, st, Vector3.ZERO, {"ink": 0.78})
+	for sx in [-1.0, 1.0]:
+		_sphere_p(Vector3(0.045, 0.045, 0.045), Vector3(sx * 0.225, 2.395, 0.365), bronze * 1.1, st, Vector3.ZERO, {"ink": 0.72}, 8)
+	_cylinder_p(0.036, 0.036, 0.20, Vector3(0.0, 2.515, 0.365), marble_dk, st, Vector3.ZERO, {"ink": 0.78}, 8)
+	_sphere_p(Vector3(0.075, 0.075, 0.075), Vector3(0.0, 2.655, 0.365), bronze * 1.04, st, Vector3.ZERO, {"ink": 0.76}, 10)
+	for sx in [-1.0, 1.0]:
+		_sphere_p(Vector3(0.085, 0.07, 0.09), Vector3(sx * 0.085, 2.59, 0.335), marble_hi, st, Vector3.ZERO, {"ink": 0.80}, 10)
+	# 风化：青苔斑 + 石裂线
+	_sphere_p(Vector3(0.16, 0.035, 0.13), Vector3(0.30, 1.58, 0.26), Color(0.28, 0.40, 0.24), st, Vector3.ZERO, {"ink": 0.74}, 8)
+	_sphere_p(Vector3(0.11, 0.028, 0.10), Vector3(-0.33, 1.78, -0.20), Color(0.26, 0.38, 0.22), st, Vector3.ZERO, {"ink": 0.74}, 8)
+	_box(Vector3(0.018, 0.24, 0.02), Vector3(-0.19, 0.96, 0.474), stone_base * 0.35, st, Vector3(0.0, 0.0, deg_to_rad(18.0)), {"ink": 0.5})
+	_box(Vector3(0.016, 0.16, 0.02), Vector3(-0.13, 2.25, 0.318), marble_dk * 0.55, st, Vector3(0.0, 0.0, deg_to_rad(-24.0)), {"ink": 0.5})
+	_add_obstacle(x, z, 0.82 * sc)
+	return st
+
+
 ## 中世纪市集木摊：四根原木柱 + 木板柜台 / 支腿 + 亚麻桌布 + 打补丁的倾斜布棚（无条纹）+ 破边垂布 + 面包 / 苹果 / 麻袋 / 陶罐 + 悬挂木牌（几何图案当招牌，不用文字）
 func _town_booth(x: float, z: float, rot_y: float, w: float = 2.8, d: float = 1.5, cloth_col: Color = CAPITAL_LINEN, trim_col: Color = CAPITAL_WINE, kind: String = "wares") -> Node3D:
 	var booth := Node3D.new()
@@ -1330,6 +1500,9 @@ func _dress_capital_battle() -> void:
 	# 前景市集摊（原木架 + 亚麻布棚，木牌图案招牌）
 	_town_booth(-12.4, 4.8, 0.14, 2.8, 1.5, CAPITAL_LINEN, CAPITAL_WINE, "bread")
 	_town_booth(12.4, 4.8, -0.14, 2.8, 1.5, CAPITAL_OCHRE, CAPITAL_WINE, "fruit")
+	# 广场两侧的建城骑士王石像（王都地标）
+	_town_statue(-15.9, 0.2, 0.30, 1.0)
+	_town_statue(15.9, 0.2, -0.30, 1.0)
 
 
 ## 王国大层·宝箱房：王都金库大厅——皇家蓝金旗、礼毯两侧木柱挂灯、前景杂货摊 / 果子摊
@@ -1341,6 +1514,8 @@ func _dress_capital_treasure() -> void:
 	_town_lamp(4.3, 2.2, PI, 0.9, 5.4, true)
 	_town_booth(-12.6, 4.9, 0.15, 2.8, 1.4, CAPITAL_LINEN, CAPITAL_INDIGO, "wares")
 	_town_booth(12.6, 4.9, -0.15, 2.8, 1.4, CAPITAL_OCHRE, CAPITAL_WINE, "fruit")
+	_town_statue(-15.8, 0.6, 0.28, 0.95)
+	_town_statue(15.8, 0.6, -0.28, 0.95)
 
 
 ## 王国大层·商店房：王都集市广场——「王都集市」主摊 + 亚麻棚面包摊 / 赭黄棚果子摊 + 4 盏木柱挂灯
@@ -1378,6 +1553,8 @@ func _dress_capital_boss() -> void:
 	# 前景两侧市集摊
 	_town_booth(-12.9, 5.0, 0.18, 2.8, 1.4, CAPITAL_LINEN, CAPITAL_WINE, "wares")
 	_town_booth(12.9, 5.0, -0.18, 2.8, 1.4, CAPITAL_OCHRE, CAPITAL_INDIGO, "arms")
+	_town_statue(-16.2, 0.4, 0.26, 1.0, Color(0.92, 0.92, 0.96))
+	_town_statue(16.2, 0.4, -0.26, 1.0, Color(0.92, 0.92, 0.96))
 
 
 # ================================================================ 地面 / 外景 / 墙体
@@ -1395,39 +1572,114 @@ func _build_ground_and_outer() -> void:
 
 
 func _build_floor() -> void:
-	var base_model := "floor_tile_large"
-	var ftint: Color = _tint(_theme["floor"])
-	if room_type == "shop" and theme_id != "kingdom":
-		base_model = "floor_wood_large"
-		ftint = Color(0.56, 0.64, 0.72)
-	elif room_type == "shop":
-		# 王国 = 王都集市广场：露天旧石板地（偏土黄）
-		ftint = _tint(_theme["floor"]) * Color(0.98, 0.92, 0.80)
-	elif theme_id == "elf":
-		base_model = "floor_dirt_large"
-	for c in 9:
-		for r in 5:
-			var rot: float = float((c * 3 + r * 5) % 4) * PI * 0.5
-			_place(base_model, Vector3(-16.0 + 4.0 * c, -0.05, -8.0 + 4.0 * r), rot, Vector3.ONE, ftint, {"ink": 0.7, "shade": 0.62, "no_count": true})
-
-	var inlay_tint: Color = ftint * Color(0.95, 0.96, 1.0)
+	# 整块程序化手绘石板地：Voronoi 多边形石板 + 墨线石缝 + 倒角高光（不再用低清贴图地砖）
+	_paving_plane(Vector2(38.6, 20.8), Vector3(0.0, 0.0, 0.0), _paving_base_col(), _paving_theme_opts(0.86))
+	# 中央拼花：更小的石板 + 石框压边（战斗/起点 12×8m，BOSS 房 16×11m）
 	if room_type == "battle" or room_type == "start":
-		_build_tile_inlay(6, 4, inlay_tint, [Vector2i(0, 0), Vector2i(5, 0), Vector2i(0, 3), Vector2i(5, 3)])
+		_paving_inlay(Vector2(12.0, 8.0), Vector2(0.0, 0.0), 0.56, _paving_base_col() * Color(1.06, 1.06, 1.08))
 	elif room_type == "boss":
-		_build_tile_inlay(8, 6, _tint(Color(0.56, 0.52, 0.64)), [Vector2i(0, 0), Vector2i(7, 0), Vector2i(0, 5), Vector2i(7, 5)])
+		_paving_inlay(Vector2(16.0, 11.0), Vector2(0.0, -0.4), 0.58, _paving_base_col() * Color(0.88, 0.85, 0.94))
+	elif room_type == "shop":
+		# 集市广场：中央一圈浅色小石板摆摊区，划出集市范围
+		_paving_inlay(Vector2(11.0, 7.0), Vector2(0.0, 0.4), 0.50, _paving_base_col() * Color(1.12, 1.06, 0.96))
+	elif room_type == "treasure":
+		_paving_inlay(Vector2(9.0, 12.0), Vector2(0.0, 1.2), 0.52, _paving_base_col() * Color(1.10, 1.03, 0.94))
 
 
-## 中央 2m 小砖拼花（铺在大砖上 1.4cm，纯视觉）
-func _build_tile_inlay(cols: int, rows: int, tint: Color, deco_cells: Array) -> void:
-	var x0: float = -float(cols) * 1.0 + 1.0
-	var z0: float = -float(rows) * 1.0 + 1.0
-	for cx in cols:
-		for cz in rows:
-			var model := "floor_tile_small"
-			var t: Color = tint
-			if (cx + cz) % 2 == 1:
-				t = tint * Color(0.94, 0.94, 0.97)
-			_place(model, Vector3(x0 + cx * 2.0, -0.038, z0 + cz * 2.0), 0.0, Vector3.ONE, t, {"ink": 0.74, "shade": 0.66, "no_count": true})
+## 5 大层各自的石板地绝对配色（低饱和天然石材，避免直接乘主题地板色导致过饱和）
+func _paving_palette() -> Dictionary:
+	match theme_id:
+		"elf":
+			return {"base": Color(0.30, 0.40, 0.25), "stone_b": Color(0.36, 0.38, 0.29),
+				"grout": Color(0.028, 0.042, 0.028), "moss": 0.58, "moss_color": Color(0.19, 0.32, 0.15),
+				"ember": 0.0, "ember_color": Color(1.0, 0.45, 0.16)}
+		"dwarf":
+			return {"base": Color(0.43, 0.35, 0.27), "stone_b": Color(0.50, 0.42, 0.32),
+				"grout": Color(0.055, 0.038, 0.028), "moss": 0.0, "moss_color": Color(0.22, 0.34, 0.24),
+				"ember": 0.09, "ember_color": Color(1.0, 0.45, 0.16)}
+		"witch":
+			return {"base": Color(0.32, 0.30, 0.40), "stone_b": Color(0.40, 0.37, 0.42),
+				"grout": Color(0.038, 0.028, 0.060), "moss": 0.12, "moss_color": Color(0.22, 0.34, 0.24),
+				"ember": 0.12, "ember_color": Color(0.70, 0.42, 1.0)}
+		"demon":
+			return {"base": Color(0.31, 0.255, 0.245), "stone_b": Color(0.38, 0.30, 0.27),
+				"grout": Color(0.030, 0.018, 0.022), "moss": 0.0, "moss_color": Color(0.22, 0.34, 0.24),
+				"ember": 0.34, "ember_color": Color(1.0, 0.34, 0.12)}
+		_:
+			return {"base": Color(0.36, 0.375, 0.425), "stone_b": Color(0.44, 0.42, 0.37),
+				"grout": Color(0.035, 0.038, 0.055), "moss": 0.04, "moss_color": Color(0.22, 0.34, 0.24),
+				"ember": 0.0, "ember_color": Color(1.0, 0.45, 0.16)}
+
+
+func _paving_base_col() -> Color:
+	var c: Color = _paving_palette()["base"]
+	if room_type == "shop":
+		c = c * Color(1.03, 1.0, 0.94)
+	elif room_type == "boss":
+		c = c * 0.88
+	return c
+
+
+## 按大层给石板着色器配参：苔藓 / 裂隙余烬 / 冷暖石色
+func _paving_theme_opts(stone_size: float = 0.86) -> Dictionary:
+	var p: Dictionary = _paving_palette()
+	return {"stone_size": stone_size, "brightness": 1.0, "shade_floor": 0.64,
+		"stone_b": p["stone_b"], "grout": p["grout"], "moss": p["moss"], "moss_color": p["moss_color"],
+		"ember": p["ember"], "ember_color": p["ember_color"]}
+
+
+func _paving_mat(col: Color, opts: Dictionary) -> ShaderMaterial:
+	var stone_b: Color = opts.get("stone_b", col.lerp(Color(0.78, 0.72, 0.62), 0.34))
+	var key: String = "paving|%s|%s|%s|%s|%s|%s|%s|%s" % [col.to_html(false), stone_b.to_html(false),
+		Color(opts.get("grout", Color(0.055, 0.06, 0.095))).to_html(false),
+		str(opts.get("stone_size", 0.94)), str(opts.get("moss", 0.0)), str(opts.get("ember", 0.0)),
+		str(opts.get("brightness", 1.1)), Color(opts.get("moss_color", Color(0.25, 0.40, 0.22))).to_html(false) + "|" + Color(opts.get("ember_color", Color(1.0, 0.42, 0.14))).to_html(false)]
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var sm := ShaderMaterial.new()
+	sm.shader = PAVING_SHADER
+	sm.set_shader_parameter("stone_color", col)
+	sm.set_shader_parameter("stone_color_b", stone_b)
+	sm.set_shader_parameter("grout_color", opts.get("grout", Color(0.055, 0.06, 0.095)))
+	sm.set_shader_parameter("moss_color", opts.get("moss_color", Color(0.25, 0.40, 0.22)))
+	sm.set_shader_parameter("ember_color", opts.get("ember_color", Color(1.0, 0.42, 0.14)))
+	sm.set_shader_parameter("stone_size", float(opts.get("stone_size", 0.94)))
+	sm.set_shader_parameter("grout", float(opts.get("grout_w", 0.026)))
+	sm.set_shader_parameter("moss", float(opts.get("moss", 0.0)))
+	sm.set_shader_parameter("ember", float(opts.get("ember", 0.0)))
+	sm.set_shader_parameter("brightness", float(opts.get("brightness", 1.1)))
+	sm.set_shader_parameter("shade_floor", float(opts.get("shade_floor", 0.64)))
+	_mat_cache[key] = sm
+	return sm
+
+
+func _paving_plane(size: Vector2, pos: Vector3, col: Color, opts: Dictionary) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = size
+	pm.subdivide_width = 0
+	pm.subdivide_depth = 0
+	mi.mesh = pm
+	mi.material_override = _paving_mat(col, opts)
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_root.add_child(mi)
+	return mi
+
+
+## 中央拼花：小块石板平面（抬高 6mm 防闪面）+ 一圈石框压边
+func _paving_inlay(size: Vector2, center: Vector2, stone_size: float, col: Color) -> void:
+	var o: Dictionary = _paving_theme_opts(stone_size)
+	o["brightness"] = 0.98
+	o["grout_w"] = 0.022
+	_paving_plane(Vector2(size.x, size.y), Vector3(center.x, 0.007, center.y), col, o)
+	var frame_col: Color = _theme["stone"] * 0.60
+	var t: float = 0.16
+	var y: float = 0.02
+	_box(Vector3(size.x + 0.3, 0.034, t), Vector3(center.x, y, center.y - size.y * 0.5 - t * 0.5), frame_col, null, Vector3.ZERO, {"ink": 0.62, "no_shadow": true})
+	_box(Vector3(size.x + 0.3, 0.034, t), Vector3(center.x, y, center.y + size.y * 0.5 + t * 0.5), frame_col, null, Vector3.ZERO, {"ink": 0.62, "no_shadow": true})
+	_box(Vector3(t, 0.034, size.y), Vector3(center.x - size.x * 0.5 - t * 0.5, y, center.y), frame_col, null, Vector3.ZERO, {"ink": 0.62, "no_shadow": true})
+	_box(Vector3(t, 0.034, size.y), Vector3(center.x + size.x * 0.5 + t * 0.5, y, center.y), frame_col, null, Vector3.ZERO, {"ink": 0.62, "no_shadow": true})
 
 
 ## 北墙 9 段（x=-16..16）、东西墙各 5 段（z=-8..8）；门洞处换 wall_doorway

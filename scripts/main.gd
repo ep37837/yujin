@@ -184,15 +184,18 @@ func _setup_stage() -> void:
 	camera.current = true
 
 	sun.rotation_degrees = Vector3(-50.0, -32.0, 0.0)
-	sun.light_energy = 1.18
-	sun.light_color = Color(1.0, 0.93, 0.84)
+	sun.light_energy = 1.30
+	sun.light_color = Color(1.0, 0.95, 0.88)
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 55.0
+	sun.shadow_blur = 1.1
 	# 环境光压暗一点，让火把 / 火盆 / 主题灯形成明暗对比，3D 体积感更明显
 	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
 	if we != null and we.environment != null:
 		we.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		we.environment.ambient_light_color = Color(0.50, 0.56, 0.78)
-		we.environment.ambient_light_energy = 0.44
+		we.environment.ambient_light_color = Color(0.60, 0.64, 0.78)
+		we.environment.ambient_light_energy = 0.56
 	_setup_backdrop()
 
 
