@@ -30,6 +30,23 @@ const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
 const DOOR_TEX := preload("res://assets/sprites/door.png")
 const RING_TEX := preload("res://assets/sprites/ring.png")
 
+# ---------- 局内场景背景板（5 大层 × 4 房型 = 20 张手绘场景图） ----------
+const BACKDROP_DIR := "res://assets/backgrounds/"
+const VIEW_W := 1280.0
+const VIEW_H := 720.0
+const BACKDROP_DIST := 40.0      # 背景板挂在相机前方多远（要大于场景里所有物体的距离）
+# 每种房型怎么把 1920×1080 的原画摆到 1280×720 屏幕上：
+#   scale = 相对 1280×720 屏幕的放大倍数（1.0 = 原画刚好铺满整屏；1.32 = 放大到 1689×950，左右略裁）
+#   top = 原画顶边在屏幕上的 y 坐标（负数 = 顶部裁掉）
+# 战斗 / 宝箱 / BOSS 房把原画的「地面线」对到 3D 可走区域的最远端（屏幕 y≈150），角色看起来就在原画地面上；
+# 商店房原画主体是摊位，整张完整显示、不裁切。
+const BACKDROP_LAYOUT := {
+	"battle": {"scale": 1.32, "top": -228.0},
+	"treasure": {"scale": 1.32, "top": -228.0},
+	"boss": {"scale": 1.32, "top": -228.0},
+	"shop": {"scale": 1.0, "top": 0.0},
+}
+
 enum State { WEAPON_SELECT, PLAYING, REWARD, GAME_OVER }
 
 # ---------- 场地尺寸（单位：米；原 2D 的 40 像素 = 1 米） ----------
@@ -84,6 +101,13 @@ var _shake_amount: float = 0.0
 var _shake_dur: float = 0.22
 var _shake_t: float = 0.0
 
+# 手绘场景背景板
+var _backdrop: MeshInstance3D = null          # 挂在相机下的背景大平面
+var _backdrop_mat: StandardMaterial3D = null
+var _backdrop_cache: Dictionary = {}          # 贴图路径 -> Texture2D（加载过一次就缓存）
+var _wall_visuals: Array = []                 # 墙体网格 + 墙顶压边（换背景板时隐藏，碰撞体保留）
+var _backdrop_path_now: String = ""           # 当前显示的背景图路径（空 = 没加载到，退回 3D 地砖+墙体）
+
 @onready var camera: Camera3D = $Camera
 @onready var sun: DirectionalLight3D = $Sun
 @onready var floor_mesh: MeshInstance3D = $Floor
@@ -126,6 +150,87 @@ func _setup_stage() -> void:
 	sun.rotation_degrees = Vector3(-52.0, -35.0, 0.0)
 	sun.light_energy = 1.15
 	sun.shadow_enabled = true
+
+	_setup_backdrop()
+
+
+## 创建手绘场景背景板：一块挂在相机前 40m 的无光照大平面，始终铺满屏幕、不会被 3D 物体挡住
+func _setup_backdrop() -> void:
+	var q := QuadMesh.new()
+	_backdrop_mat = StandardMaterial3D.new()
+	_backdrop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_backdrop_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_backdrop_mat.disable_receive_shadows = true
+	_backdrop_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	q.material = _backdrop_mat
+	_backdrop = MeshInstance3D.new()
+	_backdrop.name = "SceneBackdrop"
+	_backdrop.mesh = q
+	_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_backdrop.visible = false
+	camera.add_child(_backdrop)
+
+
+## 房型 → 用哪张背景图（起点房没有单独画，复用战斗房；小 BOSS 房复用大 BOSS 房）
+func backdrop_key_for(room_type: String) -> String:
+	if room_type == Dungeon.TYPE_START:
+		return "battle"
+	return room_type
+
+
+## 某大层 + 某房型对应的背景图路径（例：res://assets/backgrounds/elf_shop.jpg）
+func backdrop_path(theme_id: String, room_type: String) -> String:
+	return "%s%s_%s.jpg" % [BACKDROP_DIR, theme_id, backdrop_key_for(room_type)]
+
+
+## 切换当前房间的手绘背景（找不到图时自动退回 3D 地砖 + 墙体，不影响游玩）
+func _apply_room_backdrop(theme: Dictionary, room_type: String) -> bool:
+	var path: String = backdrop_path(String(theme["id"]), room_type)
+	var tex: Texture2D = _load_backdrop_tex(path)
+	if tex == null:
+		_set_backdrop_active(false)
+		_backdrop_path_now = ""
+		return false
+	_backdrop_mat.albedo_texture = tex
+	_layout_backdrop(BACKDROP_LAYOUT.get(backdrop_key_for(room_type), BACKDROP_LAYOUT["battle"]))
+	_set_backdrop_active(true)
+	_backdrop_path_now = path
+	return true
+
+
+func _load_backdrop_tex(path: String) -> Texture2D:
+	if _backdrop_cache.has(path):
+		return _backdrop_cache[path]
+	if not ResourceLoader.exists(path):
+		return null
+	var res = load(path)
+	if res is Texture2D:
+		_backdrop_cache[path] = res
+		return res
+	return null
+
+
+## 把 1920×1080 原画按布局参数换算成相机前方的 3D 平面大小与位置
+func _layout_backdrop(layout: Dictionary) -> void:
+	var half_h: float = BACKDROP_DIST * tan(deg_to_rad(camera.fov * 0.5))
+	var mpp: float = (half_h * 2.0) / VIEW_H                  # 屏幕 1 像素 = 相机平面多少米
+	var sc: float = float(layout.get("scale", 1.0))
+	var top_px: float = float(layout.get("top", 0.0))
+	var img_w: float = VIEW_W * sc
+	var img_h: float = VIEW_H * sc
+	var q: QuadMesh = _backdrop.mesh
+	q.size = Vector2(img_w * mpp, img_h * mpp)
+	var center_px: float = top_px + img_h * 0.5             # 原画中心在屏幕上的 y（从顶部算）
+	_backdrop.position = Vector3(0.0, half_h - center_px * mpp, -BACKDROP_DIST)
+
+
+## 启用 / 关闭手绘背景：启用时隐藏 3D 地砖和墙体网格（碰撞体还在），关闭时恢复原样
+func _set_backdrop_active(on: bool) -> void:
+	_backdrop.visible = on
+	floor_mesh.visible = not on
+	for v in _wall_visuals:
+		if is_instance_valid(v):
+			v.visible = not on
 
 
 ## 镜头震动：被击中 / 大招 / 格挡时调用，amount 为最大偏移（米）
@@ -208,6 +313,8 @@ func _show_weapon_select() -> void:
 	hud.set_coins(0)
 	hud.set_prompt("")
 	hud.set_map(null, Vector2i.ZERO)
+	# 开局五选一武器时垫一张王国战斗房的场景图当背景
+	_apply_room_backdrop(WorldData.theme_of(1), Dungeon.TYPE_BATTLE)
 	hud.show_weapon_select(Weapons.list_for_select())
 
 
@@ -328,6 +435,9 @@ func _enter_room(cell: Vector2i, from_dir: String) -> void:
 
 	var theme: Dictionary = WorldData.theme_of(floor_num)
 	var rtype: String = room["type"]
+
+	# 换上手绘场景背景（按 大层 + 房型：战斗 / 宝箱 / 商店 / 最终BOSS）
+	_apply_room_backdrop(theme, rtype)
 
 	# 先放门（清空后真的能走），再放房间内容
 	_build_doors()
@@ -1115,6 +1225,7 @@ func _build_walls() -> void:
 		mi.position = Vector3(0.0, h * 0.5, 0.0)
 		mi.material_override = wall_mat
 		body.add_child(mi)
+		_wall_visuals.append(mi)
 
 		# 墙顶压一条更亮的边，斜俯视下边界更清楚
 		var cap := MeshInstance3D.new()
@@ -1124,6 +1235,7 @@ func _build_walls() -> void:
 		cap.position = Vector3(0.0, h + 0.07, 0.0)
 		cap.material_override = cap_mat
 		body.add_child(cap)
+		_wall_visuals.append(cap)
 
 		walls.add_child(body)
 
