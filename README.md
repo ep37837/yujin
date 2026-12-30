@@ -1,6 +1,6 @@
 # 余烬
 
-一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），移动与战斗判定都在 XZ 水平面上进行。**局内房间已整体改成真 3D**：36×19m 大房间的地板/墙体/柱子/火把/宝箱高台/商店摊位/BOSS 巨门全部是带体积与阴影的 3D 模型（KayKit Dungeon CC0 模块件 + 统一手绘墨线赛璐璐 shader），主角是 `HeroArt` 程序化高精度 3D 模型（金发 + 猩红破围巾 + 深蓝金边风衣），怪物是 `MonsterArt` 按 5 大层 × 5 类逐层建模的 25 种 3D 造型，大 BOSS「王国·堕落骑士」是黑甲角盔 3D 模型；地面为程序化手绘石板（`paving.gdshader`），王都大层按中世纪都城搭景（见「怪物 3D 模型」「局内场景」两节）。
+一个用 **Godot 4.8** 做的 **2.5D 动作肉鸽原型**：3D 场景 + 倾斜向下的斜俯视相机（类似《哈迪斯》的视角），移动与战斗判定都在 XZ 水平面上进行。**局内与局外都已整体改成真 3D**：36×19m 大房间的地板/墙体/柱子/火把/宝箱高台/商店摊位/BOSS 巨门全部是带体积与阴影的 3D 模型（KayKit Dungeon CC0 模块件 + 统一手绘墨线赛璐璐 shader），主角是 `HeroArt` 程序化高精度 3D 模型（金发 + 猩红破围巾 + 深蓝金边风衣），怪物是 `MonsterArt` 按 5 大层 × 5 类逐层建模的 25 种 3D 造型，大 BOSS「王国·堕落骑士」是黑甲角盔 3D 模型；局外营地同样由 `hub_art.gd` + `hub_npc_art.gd` 逐层程序化建出 5 套主题 3D 营地、3D 远征之门/传送石碑/武器祭坛、6 名 3D NPC 与 `HeroModel` 3D 主角；地面为程序化手绘石板（`paving.gdshader`），王都大层按中世纪都城搭景（见「怪物 3D 模型」「局内场景」两节）。
 一局流程：**主菜单 → 局外营地**（5 层营地，和 5 个大层一一对应；可和 NPC 互动成长、在商店买武器、用传送石碑在已打通的层间传送、走进「远征之门」出征）→ 开局五选一武器 → 每个「小层」是一张以撒式网格房间地图（5~8 间房，右上角小地图）→ 清空战斗房开门、逛商店/宝箱房 → 打到最深处 BOSS 房 → 三选一**海克斯**（蓝/紫/金三档，每格可刷新一次）→ 下一小层；每 3 个小层进入下一个大层，5 个大层依次为王国、精灵之森、矮人国、女巫谷、魔王城，打完魔王城大 BOSS 即通关。每局结束（死亡 / 通关 / 暂停中返回营地）本局剩余金币会存入营地，进度的读写见下方「存档与局外营地（E 部分）」。
 
 ![主菜单](docs/screenshots/title.png)
@@ -148,7 +148,7 @@
 
 **暂停菜单**（`hud.gd` 的 `_pause_layer`）：局内按 `Esc` 暂停整棵场景树（HUD 的 `process_mode = ALWAYS` 保持响应），可「继续游戏（Esc）」或「返回营地」（结束本局并把剩余金币存入营地）。死亡 / 通关结算面板也新增了「返回营地」按钮，并显示「本局金币已存入营地（营地金币 N）」。
 
-**局外营地**（`scenes/hub.tscn`，`scripts/hub.gd` + `scripts/hub_data.gd` + `scripts/hub_hud.gd`）：沿用局内的 2.5D 斜俯视舞台（同一套相机/灯光/墙体，地面色随层主题变化）。局外层数与局内大层一一对应，**局内有多少大层，局外就有多少层**：
+**局外营地**（`scenes/hub.tscn`，`scripts/hub.gd` + `scripts/hub_data.gd` + `scripts/hub_hud.gd` + `scripts/hub_art.gd` + `scripts/hub_npc_art.gd`）：保持与局内一致的斜俯视机位（-58° / FOV 46），但整个营地已改为**真 3D 建模场景**——`hub_art.gd :: HubArt` 按层程序化搭出 5 套主题 3D 营地（王都城门石塔与木架灰泥民宅/精灵巨树与发光蘑菇/矮人山门石柱与铁匠炉矿车/女巫歪斜小屋枯树与坩埚/魔王城黑曜石尖塔与魔王雕像、火盆与骸骨），每层都有 3D 远征之门（石拱门环 + 主题涡流 + 火盆柱 + 符文石 + 漂浮光粒）、3D 传送石碑（阶梯石台 + 主题碑体 + 旋转符文晶体）与 3D 武器祭坛（阶梯祭台 + 悬浮武器）；`hub_npc_art.gd :: HubNpcArt` 为 6 名 NPC 逐个建模，主角使用 `HeroModel`（`HeroArt` 同一套 3D 造型），地面用 `paving.gdshader` 程序化石板、材质统一走 `enemy_model.gdshader` 手绘墨线+两阶赛璐璐，固定交互点/节点名/测试接口不变。局外层数与局内大层一一对应，**局内有多少大层，局外就有多少层**：
 
 | 局外层 | 名称 | NPC（成长线） | 武器祭坛 | 解锁条件 |
 |---|---|---|---|---|
@@ -162,15 +162,22 @@
 - NPC 每条成长线最多 5 级，价格逐级递增；金币不足会提示还差多少；升级 / 购买 / 领取都会立即写盘并刷新顶部金币、武器列表与对话框。武器祭坛领过的武器会标注「（已领取）」，同一把不会重复领取。
 - 局外加成在 `main.gd :: start_run()` 里 `equip_weapon()` 之后由 `SaveData.apply_meta_bonuses(player)` 写入：铁匠改 `max_hp` 并回满；游侠乘 `damage`；工匠设 `damage_taken_mult`（`player.take_damage` 里乘上）；女巫改 `max_mp / mp_regen`；守火人乘 `energy_gain_mult`。
 - 击败大层最后一小层（第 3/6/9/12/15 层）的大 BOSS 并选完海克斯时，`main._on_reward_chosen()` 调 `SaveData.record_big_boss_clear(layer)`（只增不减），下一局回营地就能看到新层已解锁。
-- 已知取舍：NPC 形象目前复用现有怪物/主角精灵并染色放大（铁匠=蛮兽、商人=史莱姆、游侠=主角、工匠=蛮兽、女巫=法师、守火人=BOSS 原型），以后有名画再替换。
+- 6 名 NPC 都有独立 3D 造型（`scripts/hub_npc_art.gd`）：铁匠·霍恩（头巾大胡子皮围裙铁锤）、商人·巴扎（圆肚黄袍宽檐帽算盘钱袋）、游侠·艾琳（尖耳绿兜帽长弓箭袋）、工匠·杜林（矮人圆盔双辫胡锻钳）、女巫·莫甘娜（弯尖顶帽紫袍月牙法杖）、守火人·灰烬（炭黑兜帽长袍余烬尖冠提灯长杖）；富余的发光部位在 Compatibility 渲染器下做了自发光/点光上限压制，避免过曝成白块。
+- 局外 3D 画廊核对与截图：`tools/hub_gallery.gd`（需开窗口）逐层渲染并统计 `HubArt` 网格数、交互点数量（5/5 通过），把 5 层 + 对话 + 传送石碑界面输出到 `%TEMP%/ember_hub/`，`docs/screenshots/hub*.png` 与 `hub_overview.jpg` 即由此生成。
 
-| 局外第 1 层「王国」 | 与 NPC 对话（铁匠 · 霍恩） |
+| 局外第 1 层「王国 · 王都」 | 与 NPC 对话（铁匠 · 霍恩） |
 |---|---|
 | ![营地](docs/screenshots/hub.png) | ![NPC 对话](docs/screenshots/hub_dialog.png) |
 
 | 传送石碑（五层全通） | 局外第 2 层「精灵之森」（游侠 + 长弓祭坛） |
 |---|---|
 | ![传送](docs/screenshots/hub_teleport.png) | ![第 2 层](docs/screenshots/hub_layer2.png) |
+
+| 局外第 3 层「矮人国」 | 局外第 4 层「女巫谷」 | 局外第 5 层「魔王城」 |
+|---|---|---|
+| ![第 3 层](docs/screenshots/hub_layer3.png) | ![第 4 层](docs/screenshots/hub_layer4.png) | ![第 5 层](docs/screenshots/hub_layer5.png) |
+
+![局外 5 层总览](docs/screenshots/hub_overview.jpg)
 
 | 暂停菜单 |
 |---|
@@ -307,6 +314,8 @@
 │   ├── hub_data.gd        # 局外配置表：5 层初始位置、6 名 NPC 的位置/造型/成长线/价格、各层武器祭坛
 │   ├── hub_hud.gd         # 局外界面：顶部层名/金币/已打通层数/武器、底部交互提示、底部对话框
 │   ├── hub.gd             # 局外场景：搭建舞台、按层生成交互点、WASD 移动与 E 就近交互、传送/祭坛/NPC/商店对话逻辑
+│   ├── hub_art.gd         # HubArt：局外 5 大层主题 3D 程序化营地（王都/精灵/矮人/女巫/魔王）+ 3D 远征之门/传送石碑/武器祭坛/悬浮武器
+│   ├── hub_npc_art.gd     # HubNpcArt：局外 6 名 NPC 的 3D 程序化建模（铁匠/商人/游侠/工匠/女巫/守火人）
 │   ├── title.gd           # 主菜单：标题、生涯统计、进入营地 / 重置存档（二次确认）/ 退出
 │   ├── economy.gd         # 金币经济配置表（F 部分）：击杀/清房/宝箱/首通/通关奖励数值、局内商店商品表、明细显示顺序
 │   ├── room_props.gd      # 局内真 3D RoomDiorama：5 大层配色 × 4 房型（KayKit Dungeon 模块件 + 手绘墨线）+ 程序化石板 _paving_* + 王国「王都」中世纪城镇构件（人字顶民宅/木柱挂灯/石砌水井/市集摊/圆塔/褪色彩旗/骑士王石像）+ 主题回廊 build_corridor，含光源/光晕/避让点
@@ -326,9 +335,10 @@
 │   ├── screenshot.gd      # 自动跑一段并截图到系统临时目录（17 张）
 │   ├── scene_gallery.gd   # 5 大层 × 4 房型逐个进房截图到系统临时目录 ember_scenes/（需开窗口，附 20/20 核对）
 │   ├── corridor_gallery.gd # 5 大层回廊截图到系统临时目录 ember_corridors/（需开窗口，附 5/5 核对）
+│   ├── hub_gallery.gd     # 局外 5 层 3D 营地截图与交互点/网格数核对到系统临时目录 ember_hub/（需开窗口，5/5）
 │   ├── model_fit.gd       # 怪物模型尺寸标定：正交渲染 glb 扫描像素包围盒 → 写 model_fit.json（需开窗口）
 │   └── model_showcase.gd  # 5 大层 × 5 类怪物 5×5 图鉴截图 → docs/screenshots/model_showcase.png（需开窗口）
-└── docs/screenshots/      # 本项目自带截图（scene_overview.jpg：5 大层 × 4 房型局内实机总览；corridor_overview.jpg：5 大层主题回廊总览）
+└── docs/screenshots/      # 本项目自带截图（scene_overview.jpg：5 大层 × 4 房型局内实机总览；corridor_overview.jpg：5 大层主题回廊总览；hub_overview.jpg：5 大层 3D 局外营地总览）
 ```
 
 ## 坐标与单位约定
@@ -356,7 +366,9 @@
 | `scripts/hexes.gd` | 海克斯池 `POOL`（蓝/紫/金各 7 个）；`weights_for(floor)` 按层数给三档权重；`roll(floor, 3)` 三选一；`refresh(floor, current, exclude)` 刷新（不降档、不重复）；`apply(player, id)` 生效 | 往 `POOL` 加一条海克斯 + 在 `apply()` 加一个 `match` 分支；调权重改 `weights_for()` |
 | `scripts/save_data.gd` | 静态类。`path`（默认 `user://save.json`，测试改它隔离）、`ensure_loaded / load_game / save_game / delete_save`、`add_gold / spend_gold / unlock_weapon / npc_level / set_npc_level / hub_unlocked / record_big_boss_clear / finish_run / apply_meta_bonuses` | 加存档字段就往 `save_game()` 与 `load_game()` 各加一行 |
 | `scripts/hub_data.gd` | `MAX_LAYER=5`；`PORTAL_POS / STONE_POS / PEDESTAL_POS / AVATAR_START`；`NPCS` 表（id/layer/name/kind/sprite/tint/pos/greet/title/desc/max_level/costs 或 weapon/price）；`npcs_in_layer / pedestal_weapon / weapon_name / next_cost` | 改 NPC 价格/效果描述改 `NPCS`；加 NPC 就往 `NPCS` 追加一条并放进对应 `layer` |
-| `scripts/hub.gd` | 舞台 `_setup_stage()`、`_build_layer()` 按层重建交互点（portal/stone/npc/pedestal）、`_process()` WASD 移动 + `_update_focus()` 找最近交互点、`_try_interact()` → `_refresh_dialog()/_refresh_npc_dialog()` 生成对话、`_on_dialog_option(key)` 处理 `close/go/upgrade/buy/claim/tp:N` | `AVATAR_SPEED / INTERACT_DIST`、NPC 对话文案、`_on_dialog_option()` 里的购买/升级分支 |
+| `scripts/hub.gd` | 舞台 `_setup_stage()`、`_build_layer()` 按层重建 3D 营地与交互点（portal/stone/npc/pedestal）、`_process()` WASD 移动 + `_update_focus()` 找最近交互点、`_try_interact()` → `_refresh_dialog()/_refresh_npc_dialog()` 生成对话、`_on_dialog_option(key)` 处理 `close/go/upgrade/buy/claim/tp:N` | `AVATAR_SPEED / INTERACT_DIST`、相机 `_setup_stage()`、交互点位置、NPC 对话文案 |
+| `scripts/hub_art.gd` | `HubArt`（Node3D）：5 层主题色板 `PALETTES/PAVING_PALETTES` + 程序化 3D 营地 `build_environment()`（`_build_kingdom/_build_elf/_build_dwarf/_build_witch/_build_demon`）+ 通用构筑物 `make_portal/make_waystone/make_pedestal/make_npc`；`_mat/_omni` 统一墨线材质与压暗自发光 | 各层主题色板、建筑摆位、自发光 `glow` 与点光能量 |
+| `scripts/hub_npc_art.gd` | `HubNpcArt`（RefCounted 静态）：`DESIGN_H` 各 NPC 设计身高、`build(a, id)` 分发 6 个程序化 3D 人形建模函数 | 单个 NPC 的配色、道具与轮廓细节 |
 | `scripts/hub_hud.gd` | 局外 UI：`set_header / set_prompt / show_dialog(title, text, options) / hide_dialog / is_dialog_open`；信号 `option_chosen(key)` | 顶部/底部坐标、对话框样式 `_build_dialog()` |
 | `scripts/title.gd` | 主菜单：统计 `_refresh_stats()`、`_on_start()` → `hub.tscn`、`_on_reset()`（二次确认）→ `SaveData.delete_save()`、回车进入 | 标题文案、按钮 |
 | `scripts/main.gd`（E 新增部分） | `_ready()` 里 `SaveData.ensure_loaded()` 并连接 `back_to_hub_requested / pause_resume_requested / pause_hub_requested`；`start_run()` 里 `SaveData.apply_meta_bonuses(player)`；`_on_reward_chosen()` 里大 BOSS 层 `record_big_boss_clear()`、通关 / 死亡时 `_bank_run_coins()` 存金币；`_toggle_pause() / _resume_from_pause() / _pause_back_to_hub() / _back_to_hub()`；`_unhandled_input` 里 `pause` 键 | 结算金币写入、暂停行为 |
@@ -451,5 +463,5 @@ $exe = 'D:\tools\Godot_v4.8-stable\Godot_v4.8-stable_win64_console.exe'
 2. **手机端（Android）适配**：加虚拟摇杆映射到 `move_*` 动作；攻击改为自动瞄准最近敌人或按钮；在编辑器「项目 → 导出」添加 Android 预设（需要 Android SDK + 调试密钥）。
 3. **内容扩充**：新大层往 `world_data.gd :: THEMES` 追加；新海克斯往 `hexes.gd :: POOL` 追加并在 `apply()` 写效果；新武器加进 `weapons.gd` 的 `ORDER / DATA` + `player.gd` 的 `match` 分支 + `main.gd` 大招分支；新敌人加 `enemy.gd` 的 `Kind` 枚举 + `setup()` 分支 + `_attack_table()`。
 4. **局外成长 / 存档**：已由 E 部分实现（`save_data.gd` + `hub.gd`），可继续扩展：加新 NPC 往 `hub_data.gd :: NPCS` 加一条并在 `hub.gd :: _refresh_npc_dialog / _on_dialog_option` 支持新的 kind；新局外层要让 `hub_data.gd :: layer_theme / pedestal_weapon` 与 `world_data.gd :: THEMES` 一起加。
-5. **正式美术 / 音效**：主角已由 `scripts/hero_art.gd` 全程序化高精度建模（绑 `assets/models/hero2/` 骨架与动作）；怪物由 `scripts/monster_art.gd` 按 5 大层 × 5 类逐层建模（旧 glb 仅回退）；**局内场景已是全 3D 模块化房间 + 程序化石板**（`scripts/room_props.gd`、`assets/shaders/paving.gdshader`、`toon_ink.gdshader`，旧 2D 底图与手绘立牌停用但素材暂留），王国大层按「王都」做了中世纪城镇构件与骑士王石像；其余精灵之森 / 矮人国 / 女巫谷 / 魔王城的专属建筑模型待逐层做差异化建模；局外营地场景还没换正式场景（仍是 `hub.gd` 代码搭的 3D 舞台）；音效可放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
+5. **正式美术 / 音效**：主角已由 `scripts/hero_art.gd` 全程序化高精度建模（绑 `assets/models/hero2/` 骨架与动作）；怪物由 `scripts/monster_art.gd` 按 5 大层 × 5 类逐层建模（旧 glb 仅回退）；**局内场景已是全 3D 模块化房间 + 程序化石板**（`scripts/room_props.gd`、`assets/shaders/paving.gdshader`、`toon_ink.gdshader`，旧 2D 底图与手绘立牌停用但素材暂留），王国大层按「王都」做了中世纪城镇构件与骑士王石像；**局外营地也已整体 3D 化**（`scripts/hub_art.gd` 5 大层主题营地 + `scripts/hub_npc_art.gd` 6 名 3D NPC + `HeroModel` 3D 主角 + 3D 远征之门/传送石碑/武器祭坛），后续可继续给各层加更多专属建筑细节与 NPC 动作；音效可放 `assets/audio/` 用 `AudioStreamPlayer` 播放。
 6. **微信小游戏**：Godot 不能直接导出微信小游戏，需要届时用 Cocos Creator 重做前端或只做 H5 版本。

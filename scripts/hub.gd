@@ -12,16 +12,10 @@ const Weapons := preload("res://scripts/weapons.gd")
 const Fx := preload("res://scripts/fx.gd")
 const HubHudScript := preload("res://scripts/hub_hud.gd")
 
-const PLAYER_TEX := preload("res://assets/sprites/player.png")
-const FLOOR_TEX := preload("res://assets/sprites/floor_tile.png")
 const SHADOW_TEX := preload("res://assets/sprites/shadow.png")
 const RING_TEX := preload("res://assets/sprites/ring.png")
-const DOOR_TEX := preload("res://assets/sprites/door.png")
-const ROCK_TEX := preload("res://assets/sprites/rock.png")
-const SLIME_TEX := preload("res://assets/sprites/enemy_slime.png")
-const MAGE_TEX := preload("res://assets/sprites/enemy_mage.png")
-const BRUTE_TEX := preload("res://assets/sprites/enemy_brute.png")
-const BOSS_TEX := preload("res://assets/sprites/enemy_boss.png")
+const HubArtScript := preload("res://scripts/hub_art.gd")
+const HeroModelScript := preload("res://scripts/hero_model.gd")
 
 const ARENA := Rect2(-14.0, -7.5, 28.0, 15.0)
 const WALL_THICKNESS := 0.8
@@ -37,17 +31,18 @@ var _dialog_msg: String = ""        # 对话框里临时反馈（金币不足 / 
 var _focus: Dictionary = {}         # 当前靠近的可交互对象
 var _interactables: Array = []
 var _world_root: Node3D = null
+var _art: Node3D = null
 var _avatar: Node3D = null
-var _avatar_sprite: Sprite3D = null
-var _floor_mat: StandardMaterial3D = null
+var _hero: HeroModel = null
+var _env: Environment = null
+var _sun: DirectionalLight3D = null
+var _cam: Camera3D = null
 var _hud = null
 
 
 func _ready() -> void:
 	SaveData.ensure_loaded()
 	_setup_stage()
-	_build_floor()
-	_build_walls()
 	_world_root = Node3D.new()
 	_world_root.name = "World"
 	add_child(_world_root)
@@ -61,96 +56,31 @@ func _ready() -> void:
 
 # ================================================================ 场景搭建
 
-## 斜俯视相机（与局内一致）+ 环境光 + 主光源
+## 斜俯视相机（与局内一致的 -58° 视角）+ 环境光 + 主光源（按层主题套色）
 func _setup_stage() -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.035, 0.045, 0.075)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.48, 0.55, 0.72)
-	env.ambient_light_energy = 0.75
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_COLOR
+	_env.background_color = Color(0.035, 0.045, 0.075)
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color(0.48, 0.55, 0.72)
+	_env.ambient_light_energy = 0.75
 	var we := WorldEnvironment.new()
-	we.environment = env
+	we.environment = _env
 	add_child(we)
 
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-52.0, -35.0, 0.0)
-	sun.light_energy = 1.15
-	sun.shadow_enabled = true
-	add_child(sun)
+	_sun = DirectionalLight3D.new()
+	_sun.rotation_degrees = Vector3(-52.0, -35.0, 0.0)
+	_sun.light_energy = 1.15
+	_sun.shadow_enabled = true
+	add_child(_sun)
 
-	var cam := Camera3D.new()
-	cam.position = Vector3(0.0, 16.5, 10.3)
-	cam.rotation_degrees = Vector3(-58.0, 0.0, 0.0)
-	cam.fov = 46.0
-	cam.current = true
-	add_child(cam)
-
-
-func _build_floor() -> void:
-	var mi := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(28.0, 15.0)
-	mi.mesh = plane
-	_floor_mat = StandardMaterial3D.new()
-	_floor_mat.albedo_texture = FLOOR_TEX
-	_floor_mat.uv1_scale = Vector3(14.0, 7.5, 1.0)
-	_floor_mat.roughness = 0.95
-	mi.material_override = _floor_mat
-	add_child(mi)
-
-
-## 四面墙（与局内同款：3D 盒子 + 墙顶亮边）
-func _build_walls() -> void:
-	var walls := Node3D.new()
-	walls.name = "Walls"
-	add_child(walls)
-	var t := WALL_THICKNESS
-	var h := WALL_HEIGHT
-	var hx := ARENA.size.x * 0.5 + t * 0.5
-	var hz := ARENA.size.y * 0.5 + t * 0.5
-	var full_w := ARENA.size.x + t * 2.0
-	var full_d := ARENA.size.y + t * 2.0
-	var specs := [
-		[Vector3(0.0, 0.0, -hz), Vector3(full_w, h, t)],
-		[Vector3(0.0, 0.0, hz), Vector3(full_w, h, t)],
-		[Vector3(-hx, 0.0, 0.0), Vector3(t, h, full_d)],
-		[Vector3(hx, 0.0, 0.0), Vector3(t, h, full_d)],
-	]
-	var wall_mat := StandardMaterial3D.new()
-	wall_mat.albedo_color = Color("#1b2438")
-	wall_mat.roughness = 0.9
-	var cap_mat := StandardMaterial3D.new()
-	cap_mat.albedo_color = Color("#3a4f7a")
-	cap_mat.roughness = 0.7
-	for spec in specs:
-		var center: Vector3 = spec[0]
-		var size: Vector3 = spec[1]
-		var body := StaticBody3D.new()
-		body.collision_layer = 1
-		body.collision_mask = 0
-		body.position = center
-		var shape := BoxShape3D.new()
-		shape.size = size
-		var cs := CollisionShape3D.new()
-		cs.shape = shape
-		cs.position = Vector3(0.0, h * 0.5, 0.0)
-		body.add_child(cs)
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = size
-		mi.mesh = bm
-		mi.position = Vector3(0.0, h * 0.5, 0.0)
-		mi.material_override = wall_mat
-		body.add_child(mi)
-		var cap := MeshInstance3D.new()
-		var cm := BoxMesh.new()
-		cm.size = Vector3(size.x + 0.06, 0.14, size.z + 0.06)
-		cap.mesh = cm
-		cap.position = Vector3(0.0, h + 0.07, 0.0)
-		cap.material_override = cap_mat
-		body.add_child(cap)
-		walls.add_child(body)
+	_cam = Camera3D.new()
+	# 视角方向不变（-58°），机位略后移以容纳完整 3D 营地与远景建筑
+	_cam.position = Vector3(0.0, 18.6, 11.6)
+	_cam.rotation_degrees = Vector3(-58.0, 0.0, 0.0)
+	_cam.fov = 46.0
+	_cam.current = true
+	add_child(_cam)
 
 
 func _build_avatar() -> void:
@@ -158,25 +88,22 @@ func _build_avatar() -> void:
 	_avatar.name = "Avatar"
 	_avatar.position = HubData.AVATAR_START
 	add_child(_avatar)
-	_avatar_sprite = _make_sprite(PLAYER_TEX, Vector3.ZERO, AVATAR_SPRITE_H, Color.WHITE)
-	_avatar.add_child(_avatar_sprite)
-	var sh := _make_shadow(1.4)
+	_hero = HeroModelScript.new()
+	_hero.name = "HeroModel"
+	_avatar.add_child(_hero)
+	_hero.build({"height": AVATAR_SPRITE_H})
+	# 主角补光：让金色短发、红围巾与风衣金边在俯视景别下仍然清晰
+	var key := OmniLight3D.new()
+	key.position = Vector3(0.0, 2.9, 1.3)
+	key.light_color = Color(1.0, 0.94, 0.82)
+	key.light_energy = 0.9
+	key.omni_range = 4.2
+	key.omni_attenuation = 1.6
+	key.shadow_enabled = false
+	_avatar.add_child(key)
+	var sh := _make_shadow(1.55)
 	sh.position = Vector3(0.0, 0.03, 0.0)
 	_avatar.add_child(sh)
-
-
-func _make_sprite(tex: Texture2D, pos: Vector3, height: float, tint: Color) -> Sprite3D:
-	var sp := Sprite3D.new()
-	sp.texture = tex
-	sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	sp.shaded = false
-	sp.double_sided = true
-	sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	sp.pixel_size = height / maxf(float(tex.get_height()), 1.0)
-	sp.modulate = tint
-	sp.position = pos + Vector3(0.0, height * 0.5, 0.0)
-	return sp
 
 
 func _make_shadow(size: float) -> MeshInstance3D:
@@ -240,6 +167,9 @@ func _set_layer(layer: int) -> void:
 	_hud.hide_dialog()
 	if _avatar != null:
 		_avatar.position = HubData.AVATAR_START
+	if _hero != null:
+		_hero.rotation.y = 0.0
+		_hero.set_locomotion(false)
 	_build_layer()
 	_update_header()
 	_hud.set_prompt("")
@@ -268,13 +198,21 @@ func _build_layer() -> void:
 	for c in _world_root.get_children():
 		_world_root.remove_child(c)
 		c.queue_free()
+	if _art != null:
+		remove_child(_art)
+		_art.queue_free()
+		_art = null
 	_interactables.clear()
 	_focus = {}
 
-	# 地面色调跟着局外层主题走
-	var theme: Dictionary = HubData.layer_theme(current_layer)
-	var tc: Color = theme["tint"]
-	_floor_mat.albedo_color = Color(tc.r * 0.62 + 0.38, tc.g * 0.62 + 0.38, tc.b * 0.62 + 0.38)
+	# 整层 3D 主题营地场景（程序化石板 / 主题建筑 / 环境光套色）
+	_art = HubArtScript.new()
+	_art.name = "HubArt"
+	add_child(_art)
+	move_child(_art, 0)
+	_art.set_theme(current_layer - 1)
+	_art.build_environment()
+	_art._apply_env(_env, _sun)
 
 	_add_portal(HubData.PORTAL_POS)
 	_add_stone(HubData.STONE_POS)
@@ -289,70 +227,61 @@ func _add_interactable(pos: Vector3, kind: String, data: Dictionary, prompt: Str
 	_interactables.append({"pos": pos, "kind": kind, "data": data, "prompt": prompt, "radius": radius})
 
 
-## 远征之门：进入地牢开始新的一局
+## 远征之门：3D 拱门 + 能量涡流，进入地牢开始新的一局
 func _add_portal(pos: Vector3) -> void:
 	var root := Node3D.new()
 	root.name = "Portal"
 	_world_root.add_child(root)
-	var door := _make_sprite(DOOR_TEX, pos, 2.7, Color(1.0, 0.86, 0.6))
-	root.add_child(door)
-	root.add_child(_make_ring(pos, Color(1.0, 0.8, 0.35, 0.95), 3.4))
-	root.add_child(_make_label("远征之门", pos, 3.3, Color(1.0, 0.86, 0.5)))
+	root.add_child(_art.make_portal(pos))
+	root.add_child(_make_ring(pos, Color(1.0, 0.8, 0.35, 0.45), 3.0))
+	root.add_child(_make_label("远征之门", pos, 3.72, Color(1.0, 0.86, 0.5)))
 	_add_interactable(pos, "portal", {}, "进入远征之门（出征）", 2.0)
 
 
-## 传送石碑：在已打通的局外层之间传送
+## 传送石碑：3D 主题石碑 + 悬浮符文，在已打通的局外层之间传送
 func _add_stone(pos: Vector3) -> void:
 	var root := Node3D.new()
 	root.name = "WayStone"
 	_world_root.add_child(root)
-	var rock := _make_sprite(ROCK_TEX, pos, 1.7, Color(0.65, 0.82, 1.0))
-	root.add_child(rock)
-	root.add_child(_make_ring(pos, Color(0.5, 0.78, 1.0, 0.9), 2.8))
-	root.add_child(_make_label("传送石碑", pos, 3.35, Color(0.72, 0.88, 1.0)))
+	root.add_child(_art.make_waystone(pos))
+	root.add_child(_make_ring(pos, Color(0.5, 0.78, 1.0, 0.32), 2.35))
+	root.add_child(_make_label("传送石碑", pos, 3.42, Color(0.72, 0.88, 1.0)))
 	_add_interactable(pos, "stone", {}, "使用传送石碑", 2.0)
 
-
-const NPC_TEXTURES := {
-	"slime": SLIME_TEX,
-	"mage": MAGE_TEX,
-	"brute": BRUTE_TEX,
-	"boss": BOSS_TEX,
-	"player": PLAYER_TEX,
-}
 
 func _add_npc(def: Dictionary) -> void:
 	var pos: Vector3 = def["pos"]
 	var root := Node3D.new()
 	root.name = "NPC_" + String(def["id"])
 	_world_root.add_child(root)
-	var tex: Texture2D = NPC_TEXTURES.get(String(def.get("sprite", "slime")), SLIME_TEX)
 	var h: float = float(def.get("sprite_h", 2.0))
-	var sp := _make_sprite(tex, pos, h, def.get("tint", Color.WHITE))
-	root.add_child(sp)
-	var sh := _make_shadow(1.5)
+	var visual: Node3D = _art.make_npc(String(def["id"]), h)
+	visual.position = pos
+	# 略微朝广场中心转头，同时保持正面朝南侧相机
+	visual.rotation.y = clampf(-pos.x * 0.045, -0.36, 0.36)
+	root.add_child(visual)
+	var sh := _make_shadow(1.55)
 	sh.position = Vector3(pos.x, 0.03, pos.z)
 	root.add_child(sh)
-	root.add_child(_make_ring(pos, Color(0.85, 0.9, 1.0, 0.55), 2.2))
-	root.add_child(_make_label(String(def["name"]), pos, h + 0.95, Color(1.0, 0.93, 0.72), 40))
+	root.add_child(_make_ring(pos, Color(0.85, 0.9, 1.0, 0.34), 1.95))
+	root.add_child(_make_label(String(def["name"]), pos, h + 0.85, Color(1.0, 0.93, 0.72), 42))
 	_add_interactable(pos, "npc", {"id": String(def["id"])}, "与 %s 交谈" % String(def["name"]), 2.0)
 
 
-## 武器祭坛（第 2~4 层）：领取对应武器
+## 武器祭坛（第 2~4 层）：3D 祭台 + 悬浮武器
 func _add_pedestal(pos: Vector3, weapon_id: String) -> void:
 	var root := Node3D.new()
 	root.name = "Pedestal"
+	root.position = pos
 	_world_root.add_child(root)
 	var got: bool = SaveData.has_weapon(weapon_id)
-	var color: Color = Color(0.55, 0.65, 0.75, 0.7) if got else Color(1.0, 0.82, 0.4, 0.95)
-	root.add_child(_make_ring(pos, color, 2.4))
+	var color: Color = Color(0.55, 0.65, 0.75, 0.42) if got else Color(1.0, 0.82, 0.4, 0.55)
+	root.add_child(_make_ring(Vector3.ZERO, color, 2.45))
+	root.add_child(_art.make_pedestal(weapon_id, got))
 	var text: String = "武器祭坛 · %s" % HubData.weapon_name(weapon_id)
 	if got:
 		text += "（已领取）"
-	root.add_child(_make_label(text, pos, 2.35, Color(1.0, 0.9, 0.62) if not got else Color(0.7, 0.74, 0.8)))
-	# 祭坛中心的微光（用挥砍月牙贴图做交叉光）
-	var sp := _make_sprite(RING_TEX, pos, 1.15, Color(color.r, color.g, color.b, 0.9))
-	root.add_child(sp)
+	root.add_child(_make_label(text, Vector3.ZERO, 3.05, Color(1.0, 0.9, 0.62) if not got else Color(0.7, 0.74, 0.8), 42))
 	_add_interactable(pos, "pedestal", {"weapon": weapon_id}, "查看武器祭坛", 2.2)
 
 
@@ -363,15 +292,20 @@ func _process(delta: float) -> void:
 		return
 	if _hud.is_dialog_open():
 		_hud.set_prompt("")
+		if _hero != null:
+			_hero.set_locomotion(false)
 		return
 	var iv := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var dir := Vector3(iv.x, 0.0, iv.y)
-	if dir.length() > 0.01:
+	var moving: bool = dir.length() > 0.01
+	if moving:
 		_avatar.position += dir * AVATAR_SPEED * delta
 		_avatar.position.x = clampf(_avatar.position.x, ARENA.position.x + 1.0, ARENA.end.x - 1.0)
 		_avatar.position.z = clampf(_avatar.position.z, ARENA.position.y + 1.0, ARENA.end.y - 1.0)
-		if absf(dir.x) > 0.15:
-			_avatar_sprite.flip_h = dir.x < 0.0
+		if _hero != null:
+			_hero.rotation.y = atan2(dir.x, dir.z)
+	if _hero != null:
+		_hero.set_locomotion(moving)
 	_update_focus()
 
 
