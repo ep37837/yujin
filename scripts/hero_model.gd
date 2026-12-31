@@ -317,11 +317,12 @@ static func _find_side_arm_bone(target_skeleton: Skeleton3D, left_side: bool) ->
 				break
 		if not has_side:
 			continue
-		if normalized.contains("upperarm") or normalized.contains("arm"):
-			if normalized.contains("upperarm"):
-				return candidate
-			if best_name.is_empty():
-				best_name = candidate
+		if normalized.contains("upperarm"):
+			return candidate
+		# 只接受 ArmL / Arm_R / LeftArm 等上臂别名；不把 forearm/lowerarm 误当成上臂。
+		var is_generic_arm := normalized.begins_with("arm") or normalized.contains("leftarm") or normalized.contains("rightarm")
+		if is_generic_arm and best_name.is_empty():
+			best_name = candidate
 	return best_name
 
 
