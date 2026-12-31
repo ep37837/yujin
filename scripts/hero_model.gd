@@ -185,18 +185,23 @@ func _instantiate_v11_body() -> Node3D:
 
 
 ## 安全加载旧素体。任何资源缺失或根节点类型错误都会返回 null，不会实例化空对象。
-func _instantiate_legacy_body() -> Node3D:
-	if _scene_cache == null:
-		if not ResourceLoader.exists(MODEL_PATH):
-			push_error("旧主角模型资源不存在：" + MODEL_PATH)
+func _instantiate_legacy_body(model_path: String = MODEL_PATH) -> Node3D:
+	var packed: PackedScene
+	if model_path == MODEL_PATH and _scene_cache != null:
+		packed = _scene_cache
+	else:
+		if not ResourceLoader.exists(model_path):
+			push_error("旧主角模型资源不存在：" + model_path)
 			return null
-		_scene_cache = load(MODEL_PATH) as PackedScene
-	if _scene_cache == null:
-		push_error("旧主角模型加载失败：" + MODEL_PATH)
+		packed = load(model_path) as PackedScene
+		if model_path == MODEL_PATH:
+			_scene_cache = packed
+	if packed == null:
+		push_error("旧主角模型加载失败：" + model_path)
 		return null
-	var instance := _scene_cache.instantiate()
+	var instance := packed.instantiate()
 	if not instance is Node3D:
-		push_error("旧主角模型根节点不是 Node3D：" + MODEL_PATH)
+		push_error("旧主角模型根节点不是 Node3D：" + model_path)
 		if instance != null:
 			instance.free()
 		return null
