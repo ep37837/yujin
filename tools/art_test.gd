@@ -129,16 +129,21 @@ func _run() -> void:
 	_check(hero != null and hero is HeroModel, "玩家已挂载 3D 主角 HeroModel")
 	_check(main.player.sprite != null and not main.player.sprite.visible, "旧的 2D 纸片 Sprite3D 已隐藏（不再显示）")
 	if hero != null:
-		_check(hero.skeleton != null, "主角素体骨架 Skeleton3D 正常")
+		_check(hero.skeleton != null, "主角骨架 Skeleton3D 正常")
 		_check(hero.ap != null and hero.ap.has_animation("Idle") and hero.ap.has_animation("Jog_Fwd"), "主角动画重定向成功（Idle / Jog_Fwd）")
 		_check(hero.ap.has_animation("Punch_Cross") and hero.ap.has_animation("Punch_Jab") and hero.ap.has_animation("Melee_Hook"), "主角有三种挥剑连段动作")
 		_check(hero.ap.has_animation("Roll") and hero.ap.has_animation("Spell_Simple_Shoot") and hero.ap.has_animation("Death01"), "主角有翻滚 / 特攻 / 死亡动作")
-		_check(hero.find_child("HeadGear", true, false) != null, "金色短发 + 覆嘴围巾挂在 Head 骨上")
-		_check(hero.find_child("ScarfChest", true, false) != null and hero.find_child("ScarfTail", true, false) != null, "绕颈围巾 + 身后飘带挂在 spine_03 上")
-		_check(hero.find_child("CoatSkirt", true, false) != null and hero.find_child("Belt", true, false) != null, "风衣下摆 + 腰带挂在 pelvis 上")
-		_check(hero.find_child("Sword", true, false) != null, "祖传长剑挂在 hand_r 上")
-		_check(absf(hero.model_scale * HeroModel.MODEL_HEIGHT - 2.35) < 0.01, "主角身高 2.35m（与旧纸片一致，和 3D 房间比例适配）")
-		_check(hero.mats.size() >= 10, "主角身体 + 配件统一手绘描边材质（%d 个）" % hero.mats.size())
+		var expected_height := HeroModel.V11_MODEL_HEIGHT if hero.use_v11 else HeroModel.MODEL_HEIGHT
+		_check(absf(hero.model_scale * expected_height - 2.35) < 0.01, "主角身高 2.35m（与旧纸片一致，和 3D 房间比例适配）")
+		if hero.use_v11:
+			_check(hero.skeleton.get_bone_count() == 65, "v1.1 高模使用旧 Godot 65 骨骨架（实际 %d 骨）" % hero.skeleton.get_bone_count())
+			_check(hero.mats.size() >= 1, "v1.1 高模已套统一赛璐璐材质（%d 个）" % hero.mats.size())
+		else:
+			_check(hero.find_child("HeadGear", true, false) != null, "金色短发 + 覆嘴围巾挂在 Head 骨上")
+			_check(hero.find_child("ScarfChest", true, false) != null and hero.find_child("ScarfTail", true, false) != null, "绕颈围巾 + 身后飘带挂在 spine_03 上")
+			_check(hero.find_child("CoatSkirt", true, false) != null and hero.find_child("Belt", true, false) != null, "风衣下摆 + 腰带挂在 pelvis 上")
+			_check(hero.find_child("Sword", true, false) != null, "祖传长剑挂在 hand_r 上")
+			_check(hero.mats.size() >= 10, "主角身体 + 配件统一手绘描边材质（%d 个）" % hero.mats.size())
 		var sm0: ShaderMaterial = hero.mats[0]
 		hero.set_state("hurt")
 		var sc: Color = sm0.get_shader_parameter("state_color")

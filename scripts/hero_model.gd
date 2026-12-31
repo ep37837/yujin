@@ -6,16 +6,21 @@ extends Node3D
 ## 动画来自同目录 anim1.glb / anim2.glb，自动重定向到 Armature/Skeleton3D:<骨骼名>。
 
 const MODEL_PATH := "res://assets/models/hero2/male.glb"
+const V11_MODEL_PATH := "res://assets/models/hero_v11/yujin_hero_v11_z090d.glb"
 const ANIM_FILES := ["res://assets/models/hero2/anim1.glb", "res://assets/models/hero2/anim2.glb"]
 const HERO_SHADER := preload("res://assets/shaders/hero_model.gdshader")
-const MODEL_HEIGHT := 1.96          # 素体站立高度（米）
+const MODEL_HEIGHT := 1.96          # 旧素体站立高度（米）
+const V11_MODEL_HEIGHT := 1.82      # z090d 导入后的实际站立高度（米）
+const USE_V11_HERO := true          # 普通主角优先使用 v1.1 实验高模；BOSS 形态仍用旧骨架/甲胄流程
 const LOOP_ANIMS := ["Idle", "Jog_Fwd", "Walk", "Sword_Idle", "Crouch_Idle", "Spell_Simple_Idle", "Idle_FoldArms", "NinjaJump_Idle"]
 
 # ---------- 对外可读参数 ----------
 var armor_mode: bool = false
 var full_helm: bool = false
+var use_v11: bool = false
 var model_scale: float = 1.0
 var body: Node3D = null
+var _skeleton_anim_path: String = "Body/Armature/Skeleton3D"
 var skeleton: Skeleton3D = null
 var ap: AnimationPlayer = null
 var mats: Array[ShaderMaterial] = []       # 跟随状态色变化的材质（身体 + 配件）
@@ -41,7 +46,7 @@ var _cape_w0: float = 0.62
 var _cape_w1: float = 0.88
 var _cape_droop: float = 0.70
 
-static var _lib_cache: AnimationLibrary = null
+static var _lib_caches: Dictionary = {}
 static var _scene_cache: PackedScene = null
 
 
@@ -49,8 +54,11 @@ static var _scene_cache: PackedScene = null
 func build(opts: Dictionary = {}) -> void:
 	armor_mode = bool(opts.get("armor_mode", false))
 	full_helm = bool(opts.get("full_helm", armor_mode))
+	use_v11 = not armor_mode and USE_V11_HERO and (
+		ResourceLoader.exists(V11_MODEL_PATH) or FileAccess.file_exists(V11_MODEL_PATH)
+	)
 	var target_h: float = float(opts.get("height", 2.30))
-	model_scale = target_h / MODEL_HEIGHT
+	model_scale = target_h / (V11_MODEL_HEIGHT if use_v11 else MODEL_HEIGHT)
 	scale = Vector3.ONE * model_scale
 	_build_body()
 	_build_animations()
@@ -65,13 +73,22 @@ func build(opts: Dictionary = {}) -> void:
 # ================================================================ 素体与材质
 
 func _build_body() -> void:
-	if _scene_cache == null:
-		_scene_cache = load(MODEL_PATH) as PackedScene
-	var inst: Node3D = _scene_cache.instantiate() as Node3D
+	var inst: Node3D
+	if use_v11:
+		inst = _instantiate_v11_body()
+	else:
+		if _scene_cache == null:
+			_scene_cache = load(MODEL_PATH) as PackedScene
+		inst = _scene_cache.instantiate() as Node3D
 	inst.name = "Body"
 	body = inst
 	add_child(inst)
 	skeleton = _find_skeleton(inst)
+	if skeleton != null:
+		_skeleton_anim_path = str(get_path_to(skeleton))
+	if use_v11:
+		_style_v11_body(inst)
+		return
 	# 主网格套手绘分区着色
 	var hero_sm: ShaderMaterial = null
 	for mi in _mesh_list(inst):
@@ -134,17 +151,60 @@ func _build_body() -> void:
 			mi.visible = false
 
 
+## 正常导入时走 PackedScene；若本机编辑器尚未生成 .import，则直接解析 GLB 源文件兜底。
+func _instantiate_v11_body() -> Node3D:
+	if ResourceLoader.exists(V11_MODEL_PATH):
+		var packed := load(V11_MODEL_PATH) as PackedScene
+		if packed != null:
+			return packed.instantiate() as Node3D
+	var global_path := ProjectSettings.globalize_path(V11_MODEL_PATH)
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := doc.append_from_file(global_path, state)
+	if err != OK:
+		push_error("Hero v1.1 GLB load failed: %s err=%d" % [global_path, err])
+		# 兜底回旧素体，避免角色完全缺失。
+		use_v11 = false
+		if _scene_cache == null:
+			_scene_cache = load(MODEL_PATH) as PackedScene
+		return _scene_cache.instantiate() as Node3D
+	var generated := doc.generate_scene(state)
+	if generated == null:
+		push_error("Hero v1.1 GLB generate_scene failed: " + global_path)
+		use_v11 = false
+		if _scene_cache == null:
+			_scene_cache = load(MODEL_PATH) as PackedScene
+		return _scene_cache.instantiate() as Node3D
+	return generated
+
+
+## v1.1 高模暂时只有单一白色材质且未内嵌贴图；先统一套赛璐璐墨线，保证游戏内可见和受击变色。
+func _style_v11_body(inst: Node3D) -> void:
+	for mi in _mesh_list(inst):
+		if mi is MeshInstance3D and (mi as MeshInstance3D).mesh != null:
+			var styled := ModelStyle.style_tree(mi, Color(0.56, 0.59, 0.68), {
+				"ink": 0.72,
+				"ink_width": 1.45,
+				"shade_floor": 0.52,
+				"shade_tint": Color(0.40, 0.45, 0.66),
+			})
+			for m in styled:
+				if m is ShaderMaterial and not mats.has(m):
+					mats.append(m)
+
+
 func _build_animations() -> void:
-	if _lib_cache == null:
-		_lib_cache = _load_anim_library()
+	if not _lib_caches.has(_skeleton_anim_path):
+		_lib_caches[_skeleton_anim_path] = _load_anim_library(_skeleton_anim_path)
+	var lib: AnimationLibrary = _lib_caches[_skeleton_anim_path]
 	ap = AnimationPlayer.new()
 	ap.name = "Anim"
 	add_child(ap)
 	ap.root_node = ap.get_path_to(self)
-	ap.add_animation_library("", _lib_cache)
+	ap.add_animation_library("", lib)
 
 
-static func _load_anim_library() -> AnimationLibrary:
+static func _load_anim_library(skeleton_path: String) -> AnimationLibrary:
 	var lib := AnimationLibrary.new()
 	for af in ANIM_FILES:
 		if not ResourceLoader.exists(af):
@@ -160,10 +220,15 @@ static func _load_anim_library() -> AnimationLibrary:
 				a.loop_mode = Animation.LOOP_LINEAR if aname in LOOP_ANIMS else Animation.LOOP_NONE
 				for ti in a.get_track_count():
 					var tp: String = str(a.track_get_path(ti))
-					var bone: String = tp.get_slice(":", 1)
-					if bone != "":
-						bone = bone.get_file()
-						a.track_set_path(ti, NodePath("Body/Armature/Skeleton3D:" + bone))
+					var colon: int = tp.find(":")
+					var bone: String = ""
+					if colon >= 0:
+						bone = tp.substr(colon + 1).get_file()
+					else:
+						bone = tp.get_file()
+					if bone == "":
+						continue
+					a.track_set_path(ti, NodePath(skeleton_path + ":" + bone))
 				lib.add_animation(aname, a)
 		src.free()
 	return lib
@@ -172,6 +237,9 @@ static func _load_anim_library() -> AnimationLibrary:
 # ================================================================ 主角配件
 
 func _build_hero_gear() -> void:
+	if use_v11:
+		# v1.1 GLB 已包含发型、围巾、风衣、靴和背剑；暂不叠加 HeroArt 程序化配件，避免重复模型。
+		return
 	# 主角不再用旧素体拼装：由 HeroArt 在骨骼静止空间里整套重新建模
 	# （素体只在 armor_mode=true 的黑甲 BOSS 形态可见；普通形态隐藏旧网格、保留骨架与动作）
 	var art := HeroArt.new()
