@@ -188,12 +188,19 @@ static func save_game() -> bool:
 	return true
 
 
-static func delete_save() -> void:
-	if FileAccess.file_exists(path):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+static func delete_save() -> bool:
+	# 主档、备份和中断写入留下的临时文件都必须清理；失败时不谎报重置成功。
+	for file_path in [path, path + ".bak", path + ".tmp"]:
+		if not FileAccess.file_exists(file_path):
+			continue
+		var err := DirAccess.remove_absolute(ProjectSettings.globalize_path(file_path))
+		if err != OK:
+			push_error("删除存档文件失败：%s（错误码 %d）" % [file_path, err])
+			return false
 	reset_memory()
 	loaded = true
 	_sync_weapons()
+	return true
 
 
 static func add_gold(amount: int) -> void:
