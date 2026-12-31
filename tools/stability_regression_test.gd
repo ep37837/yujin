@@ -11,6 +11,26 @@ func _check(ok: bool, label: String) -> void:
 		failed += 1
 		push_error("  FAIL  " + label)
 
+func _check_animation_tracks(hero: Node, label: String) -> void:
+	var skel: Skeleton3D = hero.get("skeleton")
+	var player: AnimationPlayer = hero.get("ap")
+	if skel == null or player == null:
+		_check(false, label + "：角色骨架或动画播放器成功构建")
+		return
+	var unresolved: Array[String] = []
+	for animation_name in player.get_animation_list():
+		var animation := player.get_animation(animation_name)
+		for track_idx in animation.get_track_count():
+			var track_path := str(animation.track_get_path(track_idx))
+			var colon := track_path.find(":")
+			if colon < 0:
+				continue
+			var bone_name := track_path.substr(colon + 1).get_file()
+			if not bone_name.is_empty() and skel.find_bone(bone_name) < 0:
+				unresolved.append("%s:%s" % [animation_name, bone_name])
+	_check(unresolved.is_empty(), label + "：动画轨道全部匹配当前骨骼" + ("" if unresolved.is_empty() else "，未匹配：" + ", ".join(unresolved)))
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -42,10 +62,23 @@ func _run() -> void:
 	_check(SaveData.gold == 0 and SaveData.cleared_layers == 0 and SaveData.weapons == ["sword"], "删除后内存进度和武器解锁重置")
 	_check(not FileAccess.file_exists(test_path) and not FileAccess.file_exists(test_path + ".bak") and not FileAccess.file_exists(test_path + ".tmp"), "正式档、备份、临时文件全部删除")
 
-	var hero = HeroScript.new()
-	var missing = hero._instantiate_legacy_body("res://assets/models/__missing_hero_fallback_test__.glb")
+	var missing_model = HeroScript.new()
+	var missing = missing_model._instantiate_legacy_body("res://assets/models/__missing_hero_fallback_test__.glb")
 	_check(missing == null, "旧模型资源缺失时返回 null，不实例化空 PackedScene")
-	hero.free()
+	missing_model.free()
+
+	var hero = HeroScript.new()
+	root.add_child(hero)
+	hero.build()
+	_check_animation_tracks(hero, "普通主角")
+	hero.queue_free()
+
+	var boss = HeroScript.new()
+	root.add_child(boss)
+	boss.build({"armor_mode": true, "full_helm": true})
+	_check_animation_tracks(boss, "黑甲 BOSS")
+	boss.queue_free()
+	await process_frame
 
 	print("STABILITY_REGRESSION: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
