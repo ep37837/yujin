@@ -71,13 +71,22 @@ func _run() -> void:
 	root.add_child(hero)
 	hero.build()
 	_check_animation_tracks(hero, "普通主角")
+	_check(HeroScript._resolve_animation_bone("ArmL", hero.skeleton) == "upperarm_l", "普通主角 ArmL 正确映射到 upperarm_l")
+	_check(HeroScript._resolve_animation_bone("ArmR", hero.skeleton) == "upperarm_r", "普通主角 ArmR 正确映射到 upperarm_r")
 	hero.queue_free()
 
 	var boss = HeroScript.new()
 	root.add_child(boss)
 	boss.build({"armor_mode": true, "full_helm": true})
 	_check_animation_tracks(boss, "黑甲 BOSS")
+	_check(HeroScript._resolve_animation_bone("ArmL", boss.skeleton) == "upperarm_l", "黑甲 BOSS ArmL 正确映射到 upperarm_l")
+	_check(HeroScript._resolve_animation_bone("ArmR", boss.skeleton) == "upperarm_r", "黑甲 BOSS ArmR 正确映射到 upperarm_r")
 	boss.queue_free()
+
+	var forearm_only := Skeleton3D.new()
+	forearm_only.add_bone("forearm_l")
+	_check(HeroScript._resolve_animation_bone("ArmL", forearm_only).is_empty(), "没有上臂时不把 ArmL 错绑到前臂")
+	forearm_only.free()
 	await process_frame
 
 	print("STABILITY_REGRESSION: %d passed, %d failed" % [passed, failed])
