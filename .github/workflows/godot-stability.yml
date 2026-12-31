@@ -1,0 +1,38 @@
+name: Godot 4.8 stability checks
+
+on:
+  push:
+    branches:
+      - main
+      - fix/stability-audit-2026
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  headless-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Godot 4.8
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.8-stable
+          use-dotnet: false
+
+      - name: Import project resources
+        run: godot --headless --editor --path . --quit
+
+      - name: Run flow tests
+        run: godot --headless --path . -s res://tools/flow_test.gd
+
+      - name: Run meta and save tests
+        run: godot --headless --path . -s res://tools/meta_test.gd
+
+      - name: Run economy tests
+        run: godot --headless --path . -s res://tools/economy_test.gd
+
+      - name: Run art and resource tests
+        run: godot --headless --path . -s res://tools/art_test.gd
