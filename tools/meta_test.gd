@@ -98,6 +98,13 @@ func _run() -> void:
 	_check(title._confirm_reset and title._reset_btn.text.find("确认清空") >= 0, "重置存档需二次确认（第一次点击只改提示文案）")
 	title._on_reset()
 	_check(not title._confirm_reset and title._reset_btn.text == "重置存档", "第二次点击才真正重置并恢复按钮文案")
+	var space_event := InputEventKey.new()
+	space_event.keycode = KEY_SPACE
+	space_event.pressed = true
+	title._unhandled_input(space_event)
+	for i in 4:
+		await process_frame
+	_check(current_scene != null and current_scene.name == "Hub", "主菜单按空格可进入营地（与界面提示一致）")
 
 	# ================================================================ 3. 局外第 1 层：NPC 成长 / 商店
 	print("[3] 局外营地第 1 层（王国）")
