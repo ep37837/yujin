@@ -61,6 +61,9 @@ func build(opts: Dictionary = {}) -> void:
 	model_scale = target_h / (V11_MODEL_HEIGHT if use_v11 else MODEL_HEIGHT)
 	scale = Vector3.ONE * model_scale
 	_build_body()
+	if body == null:
+		push_error("HeroModel: 无法创建角色模型，已停止构建角色外观。")
+		return
 	_build_animations()
 	if armor_mode:
 		_build_boss_gear()
@@ -77,9 +80,9 @@ func _build_body() -> void:
 	if use_v11:
 		inst = _instantiate_v11_body()
 	else:
-		if _scene_cache == null:
-			_scene_cache = load(MODEL_PATH) as PackedScene
-		inst = _scene_cache.instantiate() as Node3D
+		inst = _instantiate_legacy_body()
+	if inst == null:
+		return
 	inst.name = "Body"
 	body = inst
 	add_child(inst)
@@ -156,26 +159,48 @@ func _instantiate_v11_body() -> Node3D:
 	if ResourceLoader.exists(V11_MODEL_PATH):
 		var packed := load(V11_MODEL_PATH) as PackedScene
 		if packed != null:
-			return packed.instantiate() as Node3D
+			var instance := packed.instantiate()
+			if instance is Node3D:
+				return instance as Node3D
+			if instance != null:
+				instance.free()
+			push_warning("Hero v1.1 场景根节点不是 Node3D，尝试旧模型回退。")
+		else:
+			push_warning("Hero v1.1 PackedScene 加载失败，尝试直接解析 GLB。")
 	var global_path := ProjectSettings.globalize_path(V11_MODEL_PATH)
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	var err := doc.append_from_file(global_path, state)
-	if err != OK:
-		push_error("Hero v1.1 GLB load failed: %s err=%d" % [global_path, err])
-		# 兜底回旧素体，避免角色完全缺失。
-		use_v11 = false
-		if _scene_cache == null:
-			_scene_cache = load(MODEL_PATH) as PackedScene
-		return _scene_cache.instantiate() as Node3D
-	var generated := doc.generate_scene(state)
-	if generated == null:
-		push_error("Hero v1.1 GLB generate_scene failed: " + global_path)
-		use_v11 = false
-		if _scene_cache == null:
-			_scene_cache = load(MODEL_PATH) as PackedScene
-		return _scene_cache.instantiate() as Node3D
-	return generated
+	if err == OK:
+		var generated := doc.generate_scene(state)
+		if generated is Node3D:
+			return generated as Node3D
+		if generated != null:
+			generated.free()
+			push_warning("Hero v1.1 GLB 根节点不是 Node3D，尝试旧模型回退。")
+	else:
+		push_warning("Hero v1.1 GLB 解析失败：%s err=%d，尝试旧模型回退。" % [global_path, err])
+	use_v11 = false
+	return _instantiate_legacy_body()
+
+
+## 安全加载旧素体。任何资源缺失或根节点类型错误都会返回 null，不会实例化空对象。
+func _instantiate_legacy_body() -> Node3D:
+	if _scene_cache == null:
+		if not ResourceLoader.exists(MODEL_PATH):
+			push_error("旧主角模型资源不存在：" + MODEL_PATH)
+			return null
+		_scene_cache = load(MODEL_PATH) as PackedScene
+	if _scene_cache == null:
+		push_error("旧主角模型加载失败：" + MODEL_PATH)
+		return null
+	var instance := _scene_cache.instantiate()
+	if not instance is Node3D:
+		push_error("旧主角模型根节点不是 Node3D：" + MODEL_PATH)
+		if instance != null:
+			instance.free()
+		return null
+	return instance as Node3D
 
 
 ## v1.1 高模暂时只有单一白色材质且未内嵌贴图；先统一套赛璐璐墨线，保证游戏内可见和受击变色。
@@ -208,8 +233,16 @@ static func _load_anim_library(skeleton_path: String) -> AnimationLibrary:
 	var lib := AnimationLibrary.new()
 	for af in ANIM_FILES:
 		if not ResourceLoader.exists(af):
+			push_warning("动画资源不存在，跳过：" + af)
 			continue
-		var src: Node = (load(af) as PackedScene).instantiate()
+		var packed := load(af) as PackedScene
+		if packed == null:
+			push_warning("动画场景加载失败，跳过：" + af)
+			continue
+		var src := packed.instantiate()
+		if src == null:
+			push_warning("动画场景实例化失败，跳过：" + af)
+			continue
 		var sap := _find_anim_player(src)
 		if sap != null:
 			for an in sap.get_animation_list():
