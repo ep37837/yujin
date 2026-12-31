@@ -305,7 +305,13 @@ static func _resolve_animation_bone(source_bone: String, target_skeleton: Skelet
 
 
 static func _find_side_arm_bone(target_skeleton: Skeleton3D, left_side: bool) -> String:
-	var side_tokens: Array[String] = ["l", "left"] if left_side else ["r", "right"]
+	var side_tokens: Array[String] = []
+	if left_side:
+		side_tokens.append("l")
+		side_tokens.append("left")
+	else:
+		side_tokens.append("r")
+		side_tokens.append("right")
 	var best_name := ""
 	for bone_idx in target_skeleton.get_bone_count():
 		var candidate := target_skeleton.get_bone_name(bone_idx)
