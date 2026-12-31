@@ -36,3 +36,6 @@ jobs:
 
       - name: Run art and resource tests
         run: godot --headless --path . -s res://tools/art_test.gd
+
+      - name: Run stability regression tests
+        run: godot --headless --path . -s res://tools/stability_regression_test.gd
