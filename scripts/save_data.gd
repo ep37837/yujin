@@ -3,14 +3,11 @@ extends RefCounted
 ##
 ## 存档文件默认 user://save.json（JSON 文本，可手动备份/删除）。
 ## 内容：
-##   gold            营地金币（每局结束时把本局剩余金币存进来，在局外商店 / NPC 成长消费）
-##   cleared_layers  已击败的大层大 BOSS 数（0~5）；局外已解锁层数 = min(1 + cleared_layers, 5)
-##   weapons         已解锁武器 id 列表（与 weapons.gd 的 Weapons.unlocked 同步，祖传剑始终有）
-##   npc_levels      { npc_id: 已购买等级 }（5 条局外成长线，见 hub_data.gd）
+##   gold            营地金币
+##   cleared_layers  已击败的大层大 BOSS 数（0~5）
+##   weapons         已解锁武器 id 列表
+##   npc_levels      { npc_id: 已购买等级 }
 ##   best_floor / runs / wins / total_kills / total_gold  生涯统计
-##
-## 用法：进场景时 SaveData.ensure_loaded()；改动后调 save_game() 或对应封装函数。
-## 测试时把 SaveData.path 指到别的文件即可隔离开。
 
 const Weapons := preload("res://scripts/weapons.gd")
 
@@ -28,7 +25,6 @@ static var total_kills: int = 0
 static var total_gold: int = 0
 
 
-## 把内存里的进度恢复成「全新存档」的默认值（不写盘）
 static func reset_memory() -> void:
 	gold = 0
 	cleared_layers = 0
@@ -41,55 +37,90 @@ static func reset_memory() -> void:
 	total_gold = 0
 
 
-## 还没有读过盘就读一次（每个场景 _ready 里调用）
 static func ensure_loaded() -> void:
 	if loaded:
 		return
 	load_game()
 
 
-## 从存档文件读取进度；文件不存在或损坏时按全新存档处理
+## 解析并应用一个存档文件。失败时不修改当前内存数据。
+static func _read_save_file(file_path: String) -> bool:
+	if not FileAccess.file_exists(file_path):
+		return false
+	var f := FileAccess.open(file_path, FileAccess.READ)
+	if f == null:
+		push_warning("无法打开存档文件：%s（错误码 %d）" % [file_path, FileAccess.get_open_error()])
+		return false
+	var txt := f.get_as_text()
+	var read_error := f.get_error()
+	f.close()
+	if read_error != OK:
+		push_warning("读取存档失败：%s（错误码 %d）" % [file_path, read_error])
+		return false
+	var data = JSON.parse_string(txt)
+	if not data is Dictionary:
+		push_warning("存档格式无效：%s" % file_path)
+		return false
+
+	# 先在局部变量中校验，再一次性应用，避免半份存档污染内存状态。
+	var new_gold := maxi(int(data.get("gold", 0)), 0)
+	var new_cleared := clampi(int(data.get("cleared_layers", 0)), 0, 5)
+	var new_best := maxi(int(data.get("best_floor", 0)), 0)
+	var new_runs := maxi(int(data.get("runs", 0)), 0)
+	var new_wins := maxi(int(data.get("wins", 0)), 0)
+	var new_kills := maxi(int(data.get("total_kills", 0)), 0)
+	var new_total_gold := maxi(int(data.get("total_gold", 0)), 0)
+	var new_weapons: Array[String] = []
+	var wl = data.get("weapons", ["sword"])
+	if wl is Array:
+		for w in wl:
+			var wid := String(w)
+			if Weapons.DATA.has(wid) and not new_weapons.has(wid):
+				new_weapons.append(wid)
+	if not new_weapons.has("sword"):
+		new_weapons.append("sword")
+	var new_npc_levels: Dictionary = {}
+	var lv = data.get("npc_levels", {})
+	if lv is Dictionary:
+		for k in lv.keys():
+			new_npc_levels[String(k)] = maxi(int(lv[k]), 0)
+
+	gold = new_gold
+	cleared_layers = new_cleared
+	best_floor = new_best
+	runs = new_runs
+	wins = new_wins
+	total_kills = new_kills
+	total_gold = new_total_gold
+	weapons = new_weapons
+	npc_levels = new_npc_levels
+	return true
+
+
+## 正式存档无效时尝试 .bak；恢复成功后不自动覆盖损坏原文件。
 static func load_game() -> void:
 	reset_memory()
+	var backup_path := path + ".bak"
+	var primary_ok := _read_save_file(path)
+	if not primary_ok:
+		var backup_ok := _read_save_file(backup_path)
+		if backup_ok:
+			push_warning("主存档无效，已从备份恢复：%s" % backup_path)
+		elif FileAccess.file_exists(path) or FileAccess.file_exists(backup_path):
+			push_error("主存档和备份均无法读取。原文件已保留，请勿覆盖，以便人工恢复。")
 	loaded = true
-	if FileAccess.file_exists(path):
-		var f := FileAccess.open(path, FileAccess.READ)
-		if f != null:
-			var txt: String = f.get_as_text()
-			f.close()
-			var data = JSON.parse_string(txt)
-			if data is Dictionary:
-				gold = maxi(int(data.get("gold", 0)), 0)
-				cleared_layers = clampi(int(data.get("cleared_layers", 0)), 0, 5)
-				best_floor = maxi(int(data.get("best_floor", 0)), 0)
-				runs = maxi(int(data.get("runs", 0)), 0)
-				wins = maxi(int(data.get("wins", 0)), 0)
-				total_kills = maxi(int(data.get("total_kills", 0)), 0)
-				total_gold = maxi(int(data.get("total_gold", 0)), 0)
-				weapons = []
-				var wl = data.get("weapons", ["sword"])
-				if wl is Array:
-					for w in wl:
-						var wid: String = String(w)
-						if Weapons.DATA.has(wid) and not weapons.has(wid):
-							weapons.append(wid)
-				var lv = data.get("npc_levels", {})
-				if lv is Dictionary:
-					for k in lv.keys():
-						npc_levels[String(k)] = maxi(int(lv[k]), 0)
 	_sync_weapons()
 
 
-## 把存档里的武器列表同步到 Weapons.unlocked（祖传剑始终解锁）
 static func _sync_weapons() -> void:
 	if not weapons.has("sword"):
 		weapons.append("sword")
 	Weapons.unlocked = weapons.duplicate()
 
 
-## 写盘
-static func save_game() -> void:
-	loaded = true
+## 原子式保存：先写 .tmp 并检查写入，再把旧档移至 .bak，最后替换正式档。
+## 任一步失败都尽量保留旧存档，并通过错误日志报告失败。
+static func save_game() -> bool:
 	var data := {
 		"version": 1,
 		"gold": gold,
@@ -102,14 +133,61 @@ static func save_game() -> void:
 		"total_kills": total_kills,
 		"total_gold": total_gold,
 	}
-	var f := FileAccess.open(path, FileAccess.WRITE)
+	var json_text := JSON.stringify(data, "\t")
+	var temp_path := path + ".tmp"
+	var backup_path := path + ".bak"
+	var absolute_path := ProjectSettings.globalize_path(path)
+	var absolute_temp := ProjectSettings.globalize_path(temp_path)
+	var absolute_backup := ProjectSettings.globalize_path(backup_path)
+	var parent_dir := absolute_path.get_base_dir()
+	var dir_err := DirAccess.make_dir_recursive_absolute(parent_dir)
+	if dir_err != OK:
+		push_error("无法创建存档目录：%s（错误码 %d）" % [parent_dir, dir_err])
+		return false
+
+	var f := FileAccess.open(temp_path, FileAccess.WRITE)
 	if f == null:
-		return
-	f.store_string(JSON.stringify(data, "\t"))
+		push_error("无法创建临时存档：%s（错误码 %d）" % [temp_path, FileAccess.get_open_error()])
+		return false
+	f.store_string(json_text)
+	f.flush()
+	var write_error := f.get_error()
 	f.close()
+	if write_error != OK:
+		push_error("临时存档写入失败：%s（错误码 %d）" % [temp_path, write_error])
+		DirAccess.remove_absolute(absolute_temp)
+		return false
+
+	# 旧备份可以删除；正式档先改名为备份，避免直接截断唯一有效存档。
+	if FileAccess.file_exists(backup_path):
+		var remove_backup_err := DirAccess.remove_absolute(absolute_backup)
+		if remove_backup_err != OK:
+			push_error("无法清理旧存档备份：%s（错误码 %d）" % [backup_path, remove_backup_err])
+			DirAccess.remove_absolute(absolute_temp)
+			return false
+
+	var had_primary := FileAccess.file_exists(path)
+	if had_primary:
+		var backup_err := DirAccess.rename_absolute(absolute_path, absolute_backup)
+		if backup_err != OK:
+			push_error("无法将旧存档移入备份：%s（错误码 %d）" % [path, backup_err])
+			DirAccess.remove_absolute(absolute_temp)
+			return false
+
+	var commit_err := DirAccess.rename_absolute(absolute_temp, absolute_path)
+	if commit_err != OK:
+		push_error("无法提交新存档：%s（错误码 %d）" % [path, commit_err])
+		if had_primary and FileAccess.file_exists(backup_path):
+			var restore_err := DirAccess.rename_absolute(absolute_backup, absolute_path)
+			if restore_err != OK:
+				push_error("严重：新存档提交失败，且旧存档恢复失败。备份仍保留在：%s" % backup_path)
+		DirAccess.remove_absolute(absolute_temp)
+		return false
+
+	loaded = true
+	return true
 
 
-## 清空存档（主菜单「重置存档」用）
 static func delete_save() -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
@@ -125,7 +203,6 @@ static func add_gold(amount: int) -> void:
 	save_game()
 
 
-## 花金币：不够返回 false（不扣钱）
 static func spend_gold(cost: int) -> bool:
 	if cost < 0 or gold < cost:
 		return false
@@ -138,7 +215,6 @@ static func has_weapon(id: String) -> bool:
 	return weapons.has(id)
 
 
-## 解锁武器并写盘
 static func unlock_weapon(id: String) -> void:
 	if id == "" or not Weapons.DATA.has(id):
 		return
@@ -157,13 +233,10 @@ static func set_npc_level(id: String, level: int) -> void:
 	save_game()
 
 
-## 局外已解锁（已打通）的层数：初始 1 层，每击败一个大层大 BOSS +1，最多 5 层
 static func hub_unlocked() -> int:
 	return clampi(1 + cleared_layers, 1, 5)
 
 
-## 击败第 layer 大层的大 BOSS：记录进度并解锁下一局外层
-## 返回值：是否是「首次」击败这个（或更深）大层 —— main.gd 用来发首通金币奖励（F 部分）
 static func record_big_boss_clear(layer: int) -> bool:
 	var l: int = clampi(layer, 1, 5)
 	var first: bool = l > cleared_layers
@@ -173,7 +246,6 @@ static func record_big_boss_clear(layer: int) -> bool:
 	return first
 
 
-## 一局结束（死亡 / 通关 / 中途返回营地）：本局剩余金币存入营地，更新统计
 static func finish_run(run_coins: int, floor_reached: int, run_kills: int, victory: bool) -> void:
 	runs += 1
 	if victory:
@@ -186,8 +258,6 @@ static func finish_run(run_coins: int, floor_reached: int, run_kills: int, victo
 	save_game()
 
 
-## 把局外成长加成写进玩家属性（main.gd :: start_run 里 equip_weapon 之后调用）
-## 数值与 hub_data.gd 里 NPC 的描述一一对应
 static func apply_meta_bonuses(player) -> void:
 	var lv_hp: int = npc_level("blacksmith")
 	if lv_hp > 0:
