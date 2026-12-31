@@ -224,9 +224,10 @@ func _style_v11_body(inst: Node3D) -> void:
 
 
 func _build_animations() -> void:
-	if not _lib_caches.has(_skeleton_anim_path):
-		_lib_caches[_skeleton_anim_path] = _load_anim_library(_skeleton_anim_path)
-	var lib: AnimationLibrary = _lib_caches[_skeleton_anim_path]
+	var cache_key := _animation_cache_key()
+	if not _lib_caches.has(cache_key):
+		_lib_caches[cache_key] = _load_anim_library(_skeleton_anim_path, skeleton)
+	var lib: AnimationLibrary = _lib_caches[cache_key]
 	ap = AnimationPlayer.new()
 	ap.name = "Anim"
 	add_child(ap)
@@ -234,7 +235,19 @@ func _build_animations() -> void:
 	ap.add_animation_library("", lib)
 
 
-static func _load_anim_library(skeleton_path: String) -> AnimationLibrary:
+## 缓存键包含骨骼布局，避免 v1.1 与旧素体共用不兼容的动画库。
+func _animation_cache_key() -> String:
+	var names: PackedStringArray = []
+	if skeleton != null:
+		for bone_idx in skeleton.get_bone_count():
+			names.append(skeleton.get_bone_name(bone_idx))
+	names.sort()
+	return _skeleton_anim_path + "|" + "|".join(names)
+
+
+## 将动画轨道重定向到当前骨架；找不到对应骨骼的轨道会被移除，
+## 防止 AnimationMixer 在运行时持续输出 couldn't resolve track 警告。
+static func _load_anim_library(skeleton_path: String, target_skeleton: Skeleton3D = null) -> AnimationLibrary:
 	var lib := AnimationLibrary.new()
 	for af in ANIM_FILES:
 		if not ResourceLoader.exists(af):
@@ -256,20 +269,60 @@ static func _load_anim_library(skeleton_path: String) -> AnimationLibrary:
 					continue
 				var a: Animation = sap.get_animation(an).duplicate(true)
 				a.loop_mode = Animation.LOOP_LINEAR if aname in LOOP_ANIMS else Animation.LOOP_NONE
-				for ti in a.get_track_count():
+				for ti in range(a.get_track_count() - 1, -1, -1):
 					var tp: String = str(a.track_get_path(ti))
 					var colon: int = tp.find(":")
-					var bone: String = ""
-					if colon >= 0:
-						bone = tp.substr(colon + 1).get_file()
-					else:
-						bone = tp.get_file()
-					if bone == "":
+					var bone: String = tp.substr(colon + 1).get_file() if colon >= 0 else tp.get_file()
+					if bone.is_empty():
+						a.remove_track(ti)
 						continue
-					a.track_set_path(ti, NodePath(skeleton_path + ":" + bone))
+					var resolved_bone := _resolve_animation_bone(bone, target_skeleton)
+					if target_skeleton != null and resolved_bone.is_empty():
+						a.remove_track(ti)
+						continue
+					if resolved_bone.is_empty():
+						resolved_bone = bone
+					a.track_set_path(ti, NodePath(skeleton_path + ":" + resolved_bone))
 				lib.add_animation(aname, a)
 		src.free()
 	return lib
+
+
+## 优先精确匹配；兼容 ArmL/ArmR 与 UpperArm.L/UpperArm_R 等常见命名。
+static func _resolve_animation_bone(source_bone: String, target_skeleton: Skeleton3D) -> String:
+	if target_skeleton == null:
+		return source_bone
+	if target_skeleton.find_bone(source_bone) >= 0:
+		return source_bone
+	var normalized := source_bone.to_lower().replace("_", "").replace("-", "").replace(".", "").replace(" ", "")
+	if normalized == "arml" or normalized == "armleft":
+		var left := _find_side_arm_bone(target_skeleton, true)
+		return left
+	if normalized == "armr" or normalized == "armright":
+		var right := _find_side_arm_bone(target_skeleton, false)
+		return right
+	return ""
+
+
+static func _find_side_arm_bone(target_skeleton: Skeleton3D, left_side: bool) -> String:
+	var side_tokens: Array[String] = ["l", "left"] if left_side else ["r", "right"]
+	var best_name := ""
+	for bone_idx in target_skeleton.get_bone_count():
+		var candidate := target_skeleton.get_bone_name(bone_idx)
+		var normalized := candidate.to_lower().replace("_", "").replace("-", "").replace(".", "").replace(" ", "")
+		var has_side := false
+		for token in side_tokens:
+			if normalized.ends_with(token):
+				has_side = true
+				break
+		if not has_side:
+			continue
+		if normalized.contains("upperarm") or normalized.contains("arm"):
+			if normalized.contains("upperarm"):
+				return candidate
+			if best_name.is_empty():
+				best_name = candidate
+	return best_name
 
 
 # ================================================================ 主角配件
